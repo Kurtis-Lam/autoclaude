@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Runtime state and logs
+.autoclaude/
+state/
+run.lock/
+*.log
+*.pid
+*.tmp
+
+# Local-only secrets and editor files
+.env
+.env.*
+!.env.example
+config.local.env
+*.swp
+*.swo
+*~
