@@ -1,0 +1,103 @@
+#!/bin/bash
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+BASE="$HOME/.autoclaude"
+STATE="$BASE/state"
+AGENT="$HOME/Library/LaunchAgents/com.autoclaude.scheduler.plist"
+UIDN="$(id -u)"
+mkdir -p "$STATE"
+usage(){ cat <<'EOF'
+AutoClaude
+  autoclaude install       Install only; does not start automation
+  autoclaude start [amt]   Schedule one run per day; amt defaults to 1
+  autoclaude stop          Stop active run and clear all scheduled runs
+  autoclaude view          Show configuration and upcoming schedule
+  autoclaude uninstall     Remove AutoClaude and its LaunchAgent
+EOF
+}
+install_app(){
+  local src="$SELF_DIR"
+  if [ ! -f "$src/morning_hi.sh" ] || [ ! -f "$src/config.env" ]; then
+    echo "Run ./autoclaude install from the extracted AutoClaude folder." >&2; exit 1
+  fi
+  mkdir -p "$BASE/state" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/AutoClaude"
+  cp "$src/morning_hi.sh" "$src/due_check.sh" "$src/config.env" "$BASE/"
+  chmod 755 "$BASE/morning_hi.sh" "$BASE/due_check.sh"
+  if [ "$src/autoclaude" != "/usr/local/bin/autoclaude" ]; then
+    if [ -w /usr/local/bin ]; then install -m 755 "$src/autoclaude" /usr/local/bin/autoclaude
+    else sudo install -m 755 "$src/autoclaude" /usr/local/bin/autoclaude; fi
+  fi
+  # Install an idle minute-checker. No schedule exists until `start` is used.
+  cat > "$AGENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.autoclaude.scheduler</string>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>$BASE/due_check.sh</string></array>
+<key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/>
+</dict></plist>
+EOF
+  launchctl bootout "gui/$UIDN" "$AGENT" 2>/dev/null || true
+  launchctl bootstrap "gui/$UIDN" "$AGENT"
+  rm -f "$STATE/schedule" "$STATE/stopped"
+  echo "AutoClaude installed. Automation is NOT running."
+  echo "Configure: $BASE/config.env"
+  echo "Then run: autoclaude start [amt]"
+}
+case "${1:-}" in
+ install) install_app ;;
+ start)
+   [ -f "$BASE/due_check.sh" ] || { echo "Not installed. Run autoclaude install first."; exit 1; }
+   amt="${2:-1}"
+   [[ "$amt" =~ ^[1-9][0-9]*$ ]] || { echo "amt must be a positive whole number."; exit 2; }
+   [ "$#" -le 2 ] || { echo "Usage: autoclaude start [amt]"; exit 2; }
+   rm -f "$STATE/stopped"
+   today=$(TZ=Asia/Hong_Kong date +%Y-%m-%d)
+   rt=$(awk -F'"' '/^RUN_TIME_HKT=/{print $2}' "$BASE/config.env")
+   [[ "$rt" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "Invalid RUN_TIME_HKT in config.env"; exit 1; }
+   now=$(TZ=Asia/Hong_Kong date +%H:%M)
+   start="$today"
+   if [[ "$now" > "$rt" || "$now" == "$rt" ]]; then start=$(TZ=Asia/Hong_Kong date -j -v+1d -f '%Y-%m-%d' "$today" +%Y-%m-%d); fi
+   printf '%s %s\n' "$start" "$amt" > "$STATE/schedule.tmp"
+   mv "$STATE/schedule.tmp" "$STATE/schedule"
+   rm -f "$STATE/done-"* "$STATE/attempts-"*
+   echo "Scheduled $amt daily run(s), starting $start at $rt Hong Kong time."
+   ;;
+ stop)
+   touch "$STATE/stopped"
+   rm -f "$STATE/schedule" "$STATE/schedule.tmp" "$STATE/done-"* "$STATE/attempts-"* "$STATE/last-attempt"
+   if [ -f "$STATE/run.pid" ]; then pid=$(cat "$STATE/run.pid" 2>/dev/null || true); if [[ "$pid" =~ ^[0-9]+$ ]]; then pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true; fi; fi
+   pkill -TERM -f "$BASE/morning_hi.sh" 2>/dev/null || true
+   echo "Stopped. Active automation terminated and all scheduled runs cleared."
+   ;;
+ view)
+   if [ ! -f "$BASE/config.env" ]; then echo "AutoClaude is not installed."; exit 1; fi
+   echo "========== AUTOCLAUDE =========="
+   printf 'Installation: %s\n' "$BASE"
+   if [ -e "$STATE/stopped" ]; then echo 'Status: STOPPED'; elif [ -f "$STATE/schedule" ]; then echo 'Status: SCHEDULED'; else echo 'Status: INSTALLED / IDLE'; fi
+   echo; echo 'CONFIGURATION'
+   grep -E '^(RUN_TIME_HKT|PROFILES|MODEL_NAME|EFFORT_NAME|MESSAGE|VPN_APP|VPN_REQUIRED|REQUIRE_EFFORT|CLOSE_WINDOW|CLAUDE_URL|PAGE_TIMEOUT)=' "$BASE/config.env" | sed 's/^/  /'
+   echo; echo 'UPCOMING SCHEDULE'
+   if [ -f "$STATE/schedule" ]; then
+     read -r d n < "$STATE/schedule"
+     rt=$(awk -F'"' '/^RUN_TIME_HKT=/{print $2}' "$BASE/config.env")
+     for ((i=0;i<n && i<30;i++)); do
+       printf '  %2d. %s  %s HKT\n' "$((i+1))" "$d" "$rt"
+       d=$(TZ=Asia/Hong_Kong date -j -v+1d -f '%Y-%m-%d' "$d" +%Y-%m-%d)
+     done
+     [ "$n" -gt 30 ] && echo "  ... and $((n-30)) more day(s)"
+     echo "  Remaining: $n"
+   else echo '  No upcoming runs.'; fi
+   echo; echo "Log: $HOME/Library/Logs/AutoClaude/run.log"
+   ;;
+ uninstall)
+   touch "$STATE/stopped" 2>/dev/null || true
+   if [ -f "$STATE/run.pid" ]; then pid=$(cat "$STATE/run.pid" 2>/dev/null || true); [[ "$pid" =~ ^[0-9]+$ ]] && kill -TERM "$pid" 2>/dev/null || true; fi
+   launchctl bootout "gui/$UIDN" "$AGENT" 2>/dev/null || true
+   rm -f "$AGENT"
+   rm -rf "$BASE"
+   if [ -w /usr/local/bin ]; then rm -f /usr/local/bin/autoclaude; else sudo rm -f /usr/local/bin/autoclaude; fi
+   echo "AutoClaude uninstalled. Logs retained in ~/Library/Logs/AutoClaude."
+   ;;
+ *) usage; [ "${1:-}" = "" ] || exit 2 ;;
+esac
