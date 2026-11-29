@@ -12,12 +12,10 @@ if [ -e "$STATE/stopped" ]; then
 fi
 
 PROFILES="auto"
-MODEL_NAME="Haiku 5.5"
+MODEL_NAME="Haiku"
 EFFORT_NAME="Low"
 MESSAGE="hi"
-VPN_APP="ProtonVPN"
-VPN_REQUIRED=1
-REQUIRE_EFFORT=0
+REQUIRE_EFFORT=1
 CLOSE_WINDOW=0
 CLAUDE_URL="https://claude.ai/new"
 PAGE_TIMEOUT=60
@@ -83,107 +81,6 @@ wait_net() {
   return 1
 }
 
-vpn_up() {
-  if scutil --nc list 2>/dev/null | grep -i proton | grep -q '(Connected)'; then
-    return 0
-  fi
-  local ifc
-  ifc=$(route -n get 1.1.1.1 2>/dev/null | awk '/interface:/{print $2}')
-  case "$ifc" in
-    utun*|ipsec*|ppp*) return 0 ;;
-  esac
-  return 1
-}
-
-resolve_vpn_app() {
-  local n
-  for n in "$VPN_APP" "ProtonVPN" "Proton VPN"; do
-    if [ -d "/Applications/$n.app" ] || [ -d "$HOME/Applications/$n.app" ]; then
-      printf '%s' "$n"
-      return 0
-    fi
-  done
-  return 1
-}
-
-vpn_click() {
-  osascript - "$VPN_NAME" <<'EOF' 2>>"$LOG"
-on run argv
-	set appName to item 1 of argv
-	tell application "System Events"
-		if not (exists process appName) then return "noprocess"
-		tell process appName
-			set frontmost to true
-			repeat 15 times
-				if (count of windows) > 0 then exit repeat
-				delay 1
-			end repeat
-			if (count of windows) is 0 then return "nowindow"
-			set quickBtn to missing value
-			set exactBtn to missing value
-			set seen to ""
-			repeat with e in (entire contents of window 1)
-				try
-					if class of e is button then
-						set n to ""
-						try
-							set n to (name of e) as text
-						end try
-						if n is "" then
-							try
-								set n to (description of e) as text
-							end try
-						end if
-						set seen to seen & n & " | "
-						if n contains "Disconnect" then return "already"
-						if n contains "Quick Connect" and quickBtn is missing value then set quickBtn to e
-						if n is "Connect" and exactBtn is missing value then set exactBtn to e
-					end if
-				end try
-			end repeat
-			if quickBtn is not missing value then
-				click quickBtn
-				return "clicked-quick"
-			end if
-			if exactBtn is not missing value then
-				click exactBtn
-				return "clicked-exact"
-			end if
-			if (length of seen) > 600 then set seen to text 1 thru 600 of seen
-			return "nobutton, buttons seen: " & seen
-		end tell
-	end tell
-	return "nobutton"
-end run
-EOF
-}
-
-ensure_vpn() {
-  if vpn_up; then
-    log "vpn already connected"
-    return 0
-  fi
-  VPN_NAME=$(resolve_vpn_app) || { log "Proton VPN app not found in /Applications (tried: $VPN_APP, ProtonVPN, Proton VPN)"; return 1; }
-  log "vpn app: $VPN_NAME"
-  open -a "$VPN_NAME" 2>>"$LOG" || { log "cannot open $VPN_NAME"; return 1; }
-  local try=0 r w
-  while [ "$try" -lt 3 ]; do
-    try=$((try + 1))
-    sleep 8
-    if vpn_up; then return 0; fi
-    open -a "$VPN_NAME" 2>>"$LOG"
-    sleep 3
-    r=$(vpn_click)
-    log "vpn connect attempt $try: $r"
-    w=0
-    while [ "$w" -lt 20 ]; do
-      sleep 3
-      if vpn_up; then return 0; fi
-      w=$((w + 1))
-    done
-  done
-  return 1
-}
 
 chrome_js() {
   osascript - "$1" <<'EOF' 2>>"$LOG"
@@ -281,7 +178,7 @@ run_profile() {
     log "[$p] already done today"
     return 0
   fi
-  log "[$p] opening $CLAUDE_URL"
+  log "[$p] opening Chrome profile directly: $CLAUDE_URL"
   open -na "Google Chrome" --args --profile-directory="$p" --new-window "$CLAUDE_URL" 2>>"$LOG"
   sleep 4
   osascript -e 'tell application "Google Chrome" to activate' >/dev/null 2>&1
@@ -361,17 +258,7 @@ if ! wait_net; then
   exit 1
 fi
 
-if ensure_vpn; then
-  log "vpn connected"
-  sleep 5
-  wait_net
-else
-  log "vpn not connected"
-  if [ "$VPN_REQUIRED" = 1 ]; then
-    notify "Proton VPN did not connect, nothing sent"
-    exit 1
-  fi
-fi
+log "network available; opening Chrome profiles directly"
 
 profiles=()
 if [ "$PROFILES" = "auto" ]; then
