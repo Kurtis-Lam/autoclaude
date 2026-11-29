@@ -20,3 +20,6 @@ config.local.env
 *.swp
 *.swo
 *~
+
+misc.txt
+autoclaude.zip
