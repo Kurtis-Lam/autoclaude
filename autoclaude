@@ -76,7 +76,7 @@ case "${1:-}" in
    printf 'Installation: %s\n' "$BASE"
    if [ -e "$STATE/stopped" ]; then echo 'Status: STOPPED'; elif [ -f "$STATE/schedule" ]; then echo 'Status: SCHEDULED'; else echo 'Status: INSTALLED / IDLE'; fi
    echo; echo 'CONFIGURATION'
-   grep -E '^(RUN_TIME_HKT|PROFILES|MODEL_NAME|EFFORT_NAME|MESSAGE|VPN_APP|VPN_REQUIRED|REQUIRE_EFFORT|CLOSE_WINDOW|CLAUDE_URL|PAGE_TIMEOUT)=' "$BASE/config.env" | sed 's/^/  /'
+   grep -E '^(RUN_TIME_HKT|PROFILES|MODEL_NAME|EFFORT_NAME|MESSAGE|REQUIRE_EFFORT|CLOSE_WINDOW|CLAUDE_URL|PAGE_TIMEOUT)=' "$BASE/config.env" | sed 's/^/  /'
    echo; echo 'UPCOMING SCHEDULE'
    if [ -f "$STATE/schedule" ]; then
      read -r d n < "$STATE/schedule"
