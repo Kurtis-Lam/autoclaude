@@ -1,0 +1,15 @@
+git add .gitignore
+git commit -m "Add repository ignore rules" -m "Ignores macOS metadata, local runtime state, logs, temporary files, and local-only environment configuration while keeping the distributable config.env tracked."
+git add LICENSE
+git commit -m "Add MIT license" -m "Adds the standard MIT License for AutoClaude, with copyright attributed to the AutoClaude contributors in 2026."
+git add autoclaude
+git commit -m "Remove obsolete connection configuration from AutoClaude CLI" -m "Removes obsolete connection settings from the configuration display and keeps the CLI focused on installation, scheduling, stopping, and viewing."
+git add morning_hi.sh
+git commit -m "Run Claude profiles directly without connection automation" -m "Removes obsolete connection detection and setup. Opens each configured Chrome profile, pauses for manual human verification when needed, selects Haiku with Low effort, and sends the configured greeting only after the required selections are confirmed."
+git add config.env
+git commit -m "Default AutoClaude to Haiku with Low effort" -m "Sets Haiku, Low, and hi as the default run configuration and requires Low effort selection before sending."
+git add README.txt
+git commit -m "Document direct Chrome profile workflow" -m "Documents installation, finite daily schedules, direct profile opening, manual human-verification checkpoints, Haiku/Low selection, and configuration options."
+git add git_commands.txt
+git commit -m "Update project git commands" -m "Adds per-file staging and detailed commit commands for the AutoClaude cleanup and documentation changes."
+git push
