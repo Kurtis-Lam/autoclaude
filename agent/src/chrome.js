@@ -1,0 +1,71 @@
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+function dataDir() {
+  if (process.env.AUTOCLAUDE_CHROME_DIR) return process.env.AUTOCLAUDE_CHROME_DIR;
+  const h = os.homedir();
+  if (process.platform === 'darwin') return path.join(h, 'Library', 'Application Support', 'Google', 'Chrome');
+  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(h, 'AppData', 'Local'), 'Google', 'Chrome', 'User Data');
+  return path.join(h, '.config', 'google-chrome');
+}
+
+function profileSortKey(dir) {
+  if (dir === 'Default') return 0;
+  const m = dir.match(/^Profile (\d+)$/);
+  return m ? Number(m[1]) : 1000;
+}
+
+function listProfiles() {
+  const base = dataDir();
+  const out = [];
+  let cache = {};
+  try {
+    const ls = JSON.parse(fs.readFileSync(path.join(base, 'Local State'), 'utf8'));
+    cache = (ls.profile && ls.profile.info_cache) || {};
+  } catch (e) {}
+  const dirs = new Set(Object.keys(cache));
+  try {
+    for (const d of fs.readdirSync(base)) if (d === 'Default' || /^Profile \d+$/.test(d)) dirs.add(d);
+  } catch (e) {}
+  for (const dir of dirs) {
+    if (!fs.existsSync(path.join(base, dir))) continue;
+    const c = cache[dir] || {};
+    out.push({ dir, name: c.name || c.gaia_name || dir, email: c.user_name || '' });
+  }
+  out.sort((a, b) => profileSortKey(a.dir) - profileSortKey(b.dir) || a.dir.localeCompare(b.dir));
+  return out;
+}
+
+function chromeExe() {
+  if (process.platform === 'win32') {
+    const c = [
+      path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe')
+    ];
+    for (const p of c) if (fs.existsSync(p)) return p;
+    try {
+      const o = execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe', '/ve']).toString();
+      const m = o.match(/REG_SZ\s+(.+)/);
+      if (m && fs.existsSync(m[1].trim())) return m[1].trim();
+    } catch (e) {}
+    throw new Error('chrome.exe not found');
+  }
+  return 'google-chrome';
+}
+
+function launch(profileDir, url) {
+  let child;
+  if (process.platform === 'darwin') {
+    child = spawn('open', ['-na', 'Google Chrome', '--args', `--profile-directory=${profileDir}`, '--new-window', url], { stdio: 'ignore', detached: true });
+  } else {
+    child = spawn(chromeExe(), [`--profile-directory=${profileDir}`, '--new-window', url], { stdio: 'ignore', detached: true });
+  }
+  child.on('error', () => {});
+  child.unref();
+}
+
+module.exports = { listProfiles, launch, dataDir };
