@@ -19,6 +19,7 @@ const T = require('../src/timeutil');
 const { validate } = require('../src/schedule');
 const { parseUsage } = require('../src/usage');
 const { start } = require('../src/index');
+const power = require('../src/power');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,6 +75,68 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(600);
   r = await call('/api/state');
   assert.strictEqual(r.body.profiles[1].usage.session.percentUsed, 37);
+
+  app.data.lastSent = {};
+  app.jobs.recent.length = 0;
+  r = await call('/api/send', 'POST', { profiles: 'all', message: 'x' });
+  const [, j2] = r.body.jobs;
+  r = await call(`/api/jobs/${j2}/stop`, 'POST');
+  assert.strictEqual(r.code, 200);
+  await sleep(400);
+  r = await call('/api/state');
+  const jv = r.body.jobs.find((j) => j.id === j2);
+  assert.ok(jv.cancelled);
+  assert.strictEqual(jv.status, 'failed');
+  assert.ok(r.body.profiles.find((p) => p.dir === 'Default').lastSentAt);
+  assert.ok(!r.body.profiles.find((p) => p.dir === 'Profile 1').lastSentAt);
+  assert.strictEqual((await call(`/api/jobs/${j2}/stop`, 'POST')).code, 404);
+  const ext = (p, m = 'GET', b) => fetch(`http://127.0.0.1:${port}${p}`, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  assert.strictEqual((await ext(`/ext/job?id=${j2}`)).status, 410);
+  let er = await (await ext('/ext/report', 'POST', { id: j2, status: 'heartbeat' })).json();
+  assert.strictEqual(er.cancelled, true);
+  await ext('/ext/report', 'POST', { id: j2, status: 'done', detail: 'sent' });
+  r = await call('/api/state');
+  assert.ok(r.body.profiles.find((p) => p.dir === 'Profile 1').lastSentAt);
+
+  app.jobs.recent.length = 0;
+  r = await call('/api/send', 'POST', { profiles: 'all', message: 'y' });
+  r = await call('/api/stop', 'POST');
+  assert.ok(r.body.stopped >= 1);
+  assert.ok(r.body.jobs.every((j) => j.status === 'done' || j.status === 'failed'));
+  await sleep(300);
+
+  r = await call('/api/state');
+  assert.ok(Array.isArray(r.body.info.macs));
+  assert.strictEqual(r.body.power.supported, process.platform === 'darwin');
+
+  const hk = { settings: { tz: 'Asia/Hong_Kong', wakeLeadMinutes: 2 }, queue: [], schedules: [
+    { id: 'a', time: '06:00', enabled: true }, { id: 'b', time: '11:00', enabled: false } ] };
+  const nowHk = T.zonedEpoch('2026-12-06', 5, 0, 'Asia/Hong_Kong');
+  const wk = power.desiredWakes(hk, nowHk, 2);
+  assert.deepStrictEqual(wk, [T.zonedEpoch('2026-12-06', 5, 58, 'Asia/Hong_Kong'), T.zonedEpoch('2026-12-07', 5, 58, 'Asia/Hong_Kong')]);
+  assert.deepStrictEqual(power.desiredWakes(hk, T.zonedEpoch('2026-12-06', 5, 59, 'Asia/Hong_Kong'), 1), []);
+  assert.match(power.pmsetDate(new Date(2026, 11, 6, 5, 58, 0).getTime()), /^12\/06\/26 05:58:00$/);
+
+  const calls = [];
+  const fake = { data: { settings: { tz: 'Asia/Hong_Kong', wakeLeadMinutes: 2, wakeForSchedule: true }, schedules: hk.schedules, queue: [], wakeEvents: [] }, save() {}, log() {} };
+  const wkr = new power.Waker({ store: fake, run: async (a) => { calls.push(a); return ''; } });
+  wkr.status.supported = true;
+  await wkr.sync(nowHk);
+  assert.strictEqual(calls.filter((c) => c[1] === 'wake').length, 3);
+  assert.strictEqual(wkr.status.ok, true);
+  const before = calls.length;
+  await wkr.sync(nowHk + 1000);
+  assert.strictEqual(calls.length, before);
+  fake.data.schedules = [];
+  wkr.force();
+  await wkr.sync(nowHk + 2000);
+  assert.strictEqual(calls.filter((c) => c[1] === 'cancel').length, 3);
+  fake.data.schedules = hk.schedules;
+  const bad = new power.Waker({ store: fake, run: async () => { const e = new Error('x'); e.stderr = 'sudo: a password is required'; throw e; } });
+  bad.status.supported = true;
+  await bad.sync(nowHk);
+  assert.strictEqual(bad.status.ok, false);
+  assert.match(bad.status.detail, /wake-setup/);
 
   app.data.schedules = [];
   app.data.lastSent = {};
