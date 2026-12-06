@@ -22,6 +22,8 @@ cp -R "$SRC/agent/." "$APP/"
 cp -R "$SRC/extension" "$BASE/extension"
 cp "$SRC/installers/uninstall-mac.sh" "$BASE/uninstall.sh"
 chmod 755 "$BASE/uninstall.sh"
+cp "$SRC/installers/wake-setup-mac.sh" "$BASE/wake-setup.sh"
+chmod 755 "$BASE/wake-setup.sh"
 rm -rf "$APP/node_modules" "$APP/test"
 (cd "$APP" && npm install --omit=dev --no-audit --no-fund)
 
@@ -56,6 +58,14 @@ PL
 launchctl bootout "gui/$UIDN" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$UIDN" "$PLIST"
 sleep 2
+
+echo
+echo "Scheduled sends need the Mac awake. AutoClaude can wake it a couple of minutes before each send."
+read -r -p "Allow that now? Your password is asked once. [Y/n] " ANS || ANS=n
+case "${ANS:-Y}" in
+  [nN]*) echo "Skipped. Run later: autoclaude wake-setup" ;;
+  *) bash "$BASE/wake-setup.sh" || echo "Wake setup did not finish. Run later: autoclaude wake-setup" ;;
+esac
 
 echo
 echo "AutoClaude installed. Command: $LINKED"
