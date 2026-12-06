@@ -1,0 +1,14 @@
+{
+  "name": "autoclaude-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AutoClaude Android remote",
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor-mlkit/barcode-scanning": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}
