@@ -48,6 +48,7 @@ class Jobs {
   }
 
   async exec(job) {
+    if (job.finished) return;
     const port = this.store.data.settings.port;
     const base = job.type === 'usage' ? 'https://claude.ai/settings/usage' : 'https://claude.ai/new';
     job.status = 'launching';
@@ -60,7 +61,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim) await sleep(3000);
+    if (!this.sim && !job.cancelled) await sleep(3000);
   }
 
   arm(job, ms) {
@@ -71,6 +72,25 @@ class Jobs {
         : 'Timed out while ' + job.status;
       this.finish(job, false, hint);
     }, ms);
+  }
+
+  isCancelled(id) {
+    const j = this.map.get(id);
+    return !!(j && j.cancelled);
+  }
+
+  cancel(id, reason) {
+    const j = this.map.get(id);
+    if (!j || j.finished) return false;
+    j.cancelled = true;
+    this.finish(j, false, reason || 'Stopped from the app');
+    return true;
+  }
+
+  cancelAll() {
+    let n = 0;
+    for (const j of this.recent.slice()) if (!j.finished && this.cancel(j.id)) n++;
+    return n;
   }
 
   claim(id) {
@@ -87,8 +107,19 @@ class Jobs {
 
   report(id, r) {
     const j = this.map.get(id);
-    if (!j || j.finished) return false;
+    if (!j) return { ok: false, cancelled: false };
     const status = r.status;
+    if (j.finished) {
+      if (j.cancelled && status === 'done' && j.type === 'send') {
+        const d = this.store.data;
+        d.lastSent[j.profile] = Date.now();
+        d.lastResult[j.profile] = { at: Date.now(), ok: true, type: 'send', detail: 'sent before the stop arrived', source: j.source };
+        this.store.log(`[${j.profile}] send went through before the stop arrived`);
+        this.store.save();
+      }
+      return { ok: false, cancelled: !!j.cancelled };
+    }
+    if (status === 'heartbeat') return { ok: true, cancelled: false };
     if (status === 'progress' || status === 'running') {
       j.status = 'running';
       if (r.detail) j.detail = String(r.detail).slice(0, 200);
@@ -102,7 +133,7 @@ class Jobs {
     } else if (status === 'failed') {
       this.finish(j, false, r.detail, r.data);
     }
-    return true;
+    return { ok: true, cancelled: false };
   }
 
   finish(job, ok, detail, data) {
@@ -114,11 +145,11 @@ class Jobs {
     job.finishedAt = now;
     job.status = ok ? 'done' : 'failed';
     job.detail = String(detail || '').slice(0, 300);
-    d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source };
+    d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source, cancelled: !!job.cancelled };
     if (ok && job.type === 'send') d.lastSent[job.profile] = now;
     if (job.type === 'usage' && ok && data && data.text) d.usage[job.profile] = Object.assign({ at: now }, parseUsage(data.text));
     if (!ok && job.detail === 'limit-reached') d.usage[job.profile] = { at: now, limitReached: true, source: 'send' };
-    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
+    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     this.store.save();
     job.resolve();
   }
@@ -126,7 +157,7 @@ class Jobs {
   view(j) {
     return {
       id: j.id, type: j.type, profile: j.profile, source: j.source, status: j.status,
-      detail: j.detail, createdAt: j.createdAt, finishedAt: j.finishedAt || null
+      detail: j.detail, cancelled: !!j.cancelled, createdAt: j.createdAt, finishedAt: j.finishedAt || null
     };
   }
 }
