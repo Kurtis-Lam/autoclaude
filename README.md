@@ -3,7 +3,7 @@
 Control scheduled "hi" messages to all your Claude accounts from your phone.
 
 ```
-Phone (Android APK)  <-- Wi-Fi / Tailscale -->  Laptop agent  -->  Chrome profile  -->  claude.ai
+Phone (Android APK)  <-- direct HTTP: Wi-Fi / Tailscale -->  Laptop agent  -->  Chrome profile  -->  claude.ai
    pair by QR/code        HTTP API + scheduler      launches Chrome    AutoClaude Helper
    schedules, status                                with --profile-    extension types and
    send now, usage                                  directory          sends the message
@@ -92,15 +92,18 @@ If the build fails on a version mismatch, the pinned versions are in `app/packag
 
 **Link a laptop.** App home, **Add device**, scan the QR code from `autoclaude qr`. If scanning fails, paste the pairing code printed under the QR. You can link as many laptops as you like. Each has its own ID and token.
 
-**Accounts tab.** One row per Chrome profile, with the profile's name and Google email.
+**Accounts tab.** One card per Chrome profile, with the profile's name and Google email.
 - **Send now** opens that profile on the laptop and sends your message (default `hi`).
-- **Check usage** opens claude.ai's usage page in that profile and reads it.
-- Status chip: *Ready*, *Session active* (a message was sent less than 5 hours ago), or *Limit used*.
+- **Check usage** opens claude.ai's usage page in that profile and reads it. Session and weekly usage are shown as bars.
+- Status pill: *Ready*, *Session active* (a message was sent less than 5 hours ago), or *Limit reached*.
 - Shows when the last message was sent, when that session is estimated to end (send time plus 5 hours), and the usage numbers and reset text read from Claude.
+- **Stop.** Every running or waiting task (send or usage check) has a red **Stop** button, in the *In progress* panel at the top and on the account card. **Stop all** appears when more than one task is active. A stopped task closes its Chrome tab on the laptop. If the message had already been sent when you pressed Stop, it still counts for the 5-hour rule. From the laptop: `autoclaude stop`.
 
 **Schedule tab.** Add send times, each for **all accounts** or selected ones. A strip shows today's times and the 5-hour blocks after each. Toggle, edit or delete any time.
 
-**Settings tab.** Device name, the laptop's time zone, model and effort to select (default Haiku and Low, as in your script), default message, and an optional remote address.
+**Activity tab.** Recent tasks (with Stop for any that are still running) and the event log.
+
+**Settings tab.** Device name, the laptop's time zone, model and effort to select (default Haiku and Low, as in your script), default message, power options (wake the Mac for scheduled sends, keep it awake) and an optional remote address.
 
 ### Scheduling rules
 
@@ -116,23 +119,37 @@ If Claude shows a CAPTCHA or "verify you are human" page, the agent pauses, the 
 
 ---
 
-## 4. Reaching the laptop from outside your home
+## 4. How the phone and laptop talk (no Firebase, no cloud)
 
-The phone talks to the laptop over plain HTTP, protected by a long random token.
+There is no server in the middle. The laptop agent is a small web server (Node.js, port 7788) and the phone calls it directly.
 
-- **Same Wi-Fi:** works out of the box. The QR contains the laptop's LAN addresses.
-- **Anywhere:** install **Tailscale** (free) on the laptop and the phone, then in the app open the device, Settings, and set **Remote address** to `http://<laptop tailscale ip>:7788`. Re-scan or re-pair is not needed. Tailscale also encrypts the traffic.
+1. **Pairing.** The QR code is just text: the laptop's ID, a random 48-character token, its addresses (LAN IPs, plus the remote address if you set one) and its network card's MAC addresses (used for waking). The phone stores it. Nothing is uploaded anywhere.
+2. **Every request** is a plain HTTP call to `http://<laptop address>:7788/api/...` with the header `Authorization: Bearer <token>`. Without the token the agent answers 401. The phone tries the last working address first, then the others.
+3. **Status** is not pushed. The phone asks again every 8 seconds, or every 2 seconds while a task is running.
+4. **Doing the work.** When you tap Send, the agent opens that Chrome profile at `claude.ai/new#autoclaude=<job id>`. The helper extension in that profile sees the job id, fetches the job from the agent over `127.0.0.1` (loopback only, never reachable from the network), does the clicking and typing, and reports progress back. While it works it also checks in every 2 seconds, which is how **Stop** reaches it.
+5. **Schedules** live in `~/.autoclaude/data.json` on the laptop and run there, so they do not need the phone.
 
-Do not forward port 7788 on your router.
+**Wi-Fi and mobile data.** The addresses in the QR are private LAN addresses (like `192.168.1.20`). Your phone can only reach them on the **same Wi-Fi**. On mobile data it cannot, because your home router blocks incoming connections. To control the laptop from anywhere, use a private network:
+
+- Install **Tailscale** (free) on the laptop and the phone, signed in to the same account.
+- In the app open the laptop, **Settings**, set **Remote address** to `http://<laptop tailscale ip>:7788` and save. No re-pairing is needed; the phone tries it along with the LAN address.
+- Tailscale encrypts the traffic end to end. (Tailscale's servers only help the two devices find each other.)
+
+Plain HTTP on a home Wi-Fi is not encrypted; the token protects access, not secrecy. Do not forward port 7788 on your router.
 
 ---
 
-## 5. Keep the laptop awake
+## 5. Sleeping and waking the Mac
 
-Scheduled sends need the laptop **on, logged in, and awake** with Chrome installed.
+Scheduled sends need the Mac **on and logged in** with Chrome installed. A sleeping Mac runs nothing and answers nothing, so there are three layers:
 
-- **macOS:** the agent holds a keep-awake assertion (stops idle sleep). It cannot stop sleep when you close the lid; leave the lid open or use a clamshell setup with power connected.
-- **Windows:** Settings, System, Power, set "When plugged in, put my device to sleep after" to **Never**.
+1. **Wake for scheduled sends (macOS, reliable).** The agent asks macOS to wake the Mac 2 minutes before each send time (`pmset schedule wake`, for today and the next two days; it re-plans whenever you change the schedule). It also briefly turns the display on and holds the Mac awake while a send runs. This needs a one-time permission: the installer offers it, or run `autoclaude wake-setup` (asks for your password once; it only allows `pmset schedule wake` and `pmset schedule cancel wake`). Turn it on or off in the app under Settings, Power. `autoclaude wake` lists the planned wake-ups, and the app shows the next one.
+2. **Keep awake while running.** The agent stops idle sleep for as long as it runs (Settings, Power).
+3. **Wake from the phone (best effort, same Wi-Fi only).** When the laptop shows as offline, tap **Wake laptop**. The phone sends a Wake-on-LAN packet and keeps knocking on the agent's port for up to 75 seconds. A MacBook only wakes this way if it is plugged in, **System Settings, Battery (or Energy), Wake for network access** is on, and a Bonjour sleep proxy (Apple TV, HomePod or an Apple router) is on the network, or it is on Ethernet. The agent advertises itself over Bonjour so the sleep proxy knows to wake it. It cannot work over mobile data. For a guaranteed wake, rely on layer 1.
+
+**Closed lid.** A scheduled wake with the lid closed and no external display may wake the Mac only in the background, and Chrome needs a window. Leave the lid open (the screen can be locked) or use a clamshell setup with power and a display connected. Test once: close the lid, schedule a send 5 minutes ahead and check.
+
+**Windows:** Settings, System, Power, set "When plugged in, put my device to sleep after" to **Never**. Wake scheduling is macOS only.
 
 ---
 
@@ -148,6 +165,10 @@ autoclaude send all "hi"       send now to all accounts
 autoclaude send "Profile 1"    send now to one profile
 autoclaude usage all           read usage for all accounts
 autoclaude run                 run the agent in the foreground
+autoclaude stop                stop every queued or running task
+autoclaude wake                show planned wake-ups (macOS)
+autoclaude wake-setup          one-time permission for wake-ups (macOS)
+autoclaude wake-clear          cancel all wake-ups AutoClaude scheduled
 ```
 
 Data and settings: `~/.autoclaude/data.json` (macOS agent log: `~/.autoclaude/logs/agent.log`).
@@ -169,12 +190,15 @@ Then remove the extension from each profile in `chrome://extensions`. Your ID an
 | "Model not confirmed as Haiku; nothing sent" or "Effort Low not confirmed" | Claude changed its model menu. Open Settings in the app and set the exact wording shown in claude.ai's model picker, or untick the effort requirement. The selection logic is in `extension/content.js`. |
 | Phone shows the laptop offline | Same Wi-Fi? Firewall allowed on Private networks? Laptop awake? Try `autoclaude status` on the laptop. |
 | Usage shows "numbers not recognised" | The usage page layout differs from what the parser expects. Tap the refresh icon after it loads once; if it persists, adjust the regexes in `agent/src/usage.js`. The session end estimate (send time + 5h) works regardless. |
-| QR scan does nothing | The first scan needs Google Play services to download its scanner module. Wait a minute and retry, or paste the pairing code. |
+| QR scan says it only works in the installed app | The APK was built before the Capacitor runtime was bundled. Use the latest files and run `app/build-apk.sh` again (it copies `capacitor-runtime.js` into the app), then reinstall. |
+| QR scan does nothing the first time | The first scan downloads Google's scanner module through Play services. The app waits for it; if it times out, retry in a minute or paste the pairing code. |
+| Wake-ups say "Permission missing" | Run `autoclaude wake-setup` on the Mac. |
+| App cannot reach the laptop on mobile data | Expected. Use Tailscale (section 4). |
 | Port 7788 in use | Change `settings.port` in `~/.autoclaude/data.json` (agent stopped), restart, and re-pair. |
 
 ## 8. What is and is not verified
 
-The agent's scheduling, the 5-hour rules, time zone and midnight handling, the pairing and the HTTP API are covered by `cd agent && node test/selftest.js` (it simulates Chrome). The extension reuses the selectors and sequence from your `morning_hi.sh`, and the Android app and installers could not be run in the environment this was written in. claude.ai's page layout (model menu, effort control, usage page wording) changes from time to time, so expect to adjust `extension/content.js` or `agent/src/usage.js` once if something no longer matches.
+The agent's scheduling, the 5-hour rules, time zone and midnight handling, the pairing, the HTTP API, task stopping and wake planning are covered by `cd agent && node test/selftest.js` (it simulates Chrome and `pmset`). The app screens, QR scan path, Stop buttons and Wake button were exercised in a simulated browser with a fake Capacitor bridge, and the Java plugin was compile-checked against stubs. Real Android, real Macs and real Chrome still need a first run on your devices. The extension reuses the selectors and sequence from your `morning_hi.sh`, and the Android app and installers could not be run in the environment this was written in. claude.ai's page layout (model menu, effort control, usage page wording) changes from time to time, so expect to adjust `extension/content.js` or `agent/src/usage.js` once if something no longer matches.
 
 ## 9. Push to git
 
