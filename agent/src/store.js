@@ -25,6 +25,8 @@ function defaults() {
       closeWindow: false,
       keepAwake: true,
       graceMinutes: 60,
+      wakeForSchedule: true,
+      wakeLeadMinutes: 2,
       defaultMessage: 'hi',
       publicUrl: '',
       port: 7788
@@ -34,6 +36,7 @@ function defaults() {
     usage: {},
     lastResult: {},
     fired: {},
+    wakeEvents: [],
     queue: [],
     log: []
   };
