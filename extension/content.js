@@ -11,12 +11,24 @@
   if (!ctx || window.__acRunning) return;
   window.__acRunning = true;
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  class Stopped extends Error {}
+  let stopped = false;
+  let beat = null;
+  let clicked = false;
+  const sleep = async (ms) => {
+    await new Promise((r) => setTimeout(r, ms));
+    if (stopped) throw new Stopped();
+  };
   const ask = (msg) => chrome.runtime.sendMessage(Object.assign({ id: ctx.id, port: ctx.port }, msg));
-  const report = (status, detail, data) => ask({ t: 'report', status, detail, data }).catch(() => {});
-  const finish = (ok, detail, data) => {
+  const report = async (status, detail, data) => {
+    const r = await ask({ t: 'report', status, detail, data }).catch(() => null);
+    if (r && r.cancelled) stopped = true;
+    if (stopped) throw new Stopped();
+  };
+  const finish = async (ok, detail, data) => {
+    clearInterval(beat);
     try { sessionStorage.removeItem(KEY); } catch (e) {}
-    return report(ok ? 'done' : 'failed', detail, data);
+    await ask({ t: 'report', status: ok ? 'done' : 'failed', detail, data }).catch(() => null);
   };
 
   const fire = (e) => {
@@ -130,6 +142,7 @@
     if (txt(composer() || box).indexOf(job.message.slice(0, 20)) < 0) return finish(false, 'Could not type the message');
     await sleep(800);
 
+    clicked = true;
     const sendBtn = document.querySelector('button[aria-label^=Send],[data-testid=send-button]');
     if (sendBtn && !sendBtn.disabled) sendBtn.click();
     else {
@@ -143,13 +156,25 @@
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
   }
 
+  const abandon = async () => {
+    clearInterval(beat);
+    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    if (clicked) await ask({ t: 'report', status: 'done', detail: 'sent' }).catch(() => null);
+    await ask({ t: 'close', windowToo: false }).catch(() => {});
+  };
+
   (async () => {
     const job = await ask({ t: 'job' }).catch(() => null);
+    if (job && job.error === 'cancelled') return abandon();
     if (!job || job.error) { try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+    beat = setInterval(() => {
+      ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
+    }, 2000);
     try {
       if (job.type === 'usage') await runUsage(job);
       else await runSend(job);
     } catch (e) {
+      if (e instanceof Stopped) return abandon();
       await finish(false, 'Script error: ' + e.message);
     }
   })();
