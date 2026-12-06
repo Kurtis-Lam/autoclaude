@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const store = require('../src/store');
 const chrome = require('../src/chrome');
 const { pairingCode, lanUrls } = require('../src/pairing');
@@ -27,7 +29,11 @@ function help() {
   autoclaude status              Show agent status, accounts and schedules
   autoclaude profiles            List detected Chrome profiles
   autoclaude send <dir|all> [m]  Send a message now (dir is e.g. Default or "Profile 1")
-  autoclaude usage <dir|all>     Read plan usage from claude.ai`);
+  autoclaude usage <dir|all>     Read plan usage from claude.ai
+  autoclaude stop                Stop every task that is queued or running
+  autoclaude wake                Show the scheduled wake-ups (macOS)
+  autoclaude wake-setup          One-time: allow AutoClaude to schedule Mac wake-ups (asks for your password)
+  autoclaude wake-clear          Cancel every wake-up AutoClaude scheduled`);
 }
 
 (async () => {
@@ -80,6 +86,32 @@ function help() {
       if (!args[0]) return help();
       const r = await local('/api/usage', 'POST', { profiles: args[0] === 'all' ? 'all' : [args[0]] });
       console.log('Queued ' + r.jobs.length + ' usage check(s).');
+      break;
+    }
+    case 'stop': {
+      const r = await local('/api/stop', 'POST');
+      console.log('Stopped ' + r.stopped + ' task(s).');
+      break;
+    }
+    case 'wake': {
+      const s = await local('/api/state', 'GET');
+      const w = s.power;
+      if (!w.supported) return console.log(w.detail);
+      console.log(`Wake for scheduled sends: ${w.enabled ? 'on' : 'off'}${w.ok === false ? '  (' + w.detail + ')' : ''}`);
+      for (const t of w.events) console.log('  ' + new Date(t).toLocaleString());
+      break;
+    }
+    case 'wake-setup': {
+      const f = path.join(store.HOME, 'wake-setup.sh');
+      if (!fs.existsSync(f)) throw new Error('wake-setup.sh not found. Run the installer again.');
+      const r = require('child_process').spawnSync('bash', [f], { stdio: 'inherit' });
+      process.exitCode = r.status || 0;
+      break;
+    }
+    case 'wake-clear': {
+      store.load();
+      const n = await new (require('../src/power').Waker)({ store }).clearAll();
+      console.log('Cancelled ' + n + ' wake-up(s).');
       break;
     }
     default:
