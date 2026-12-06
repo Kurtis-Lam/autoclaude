@@ -5,4 +5,4 @@ agent/node_modules/
 AutoClaude.apk
 *.log
 misc.txt
-autoclaude.zip
+app/www/capacitor-runtime.js
