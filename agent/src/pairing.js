@@ -1,5 +1,6 @@
 'use strict';
 const os = require('os');
+const { macs } = require('./power');
 
 function lanUrls(port, publicUrl) {
   const out = [];
@@ -18,7 +19,8 @@ function pairingCode(d) {
     id: d.deviceId,
     name: d.settings.name,
     token: d.token,
-    urls: lanUrls(d.settings.port, d.settings.publicUrl)
+    urls: lanUrls(d.settings.port, d.settings.publicUrl),
+    macs: macs()
   });
   return 'AC1.' + Buffer.from(j, 'utf8').toString('base64url');
 }
