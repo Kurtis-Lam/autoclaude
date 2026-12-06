@@ -1,0 +1,6 @@
+node_modules/
+app/android/
+app/node_modules/
+agent/node_modules/
+AutoClaude.apk
+*.log
