@@ -2,6 +2,16 @@
   "appId": "app.autoclaude.remote",
   "appName": "AutoClaude",
   "webDir": "www",
-  "server": { "androidScheme": "http", "cleartext": true },
-  "plugins": { "CapacitorHttp": { "enabled": true } }
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "backgroundColor": "#D97757"
+  }
 }
