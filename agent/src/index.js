@@ -10,7 +10,7 @@ const { Scheduler } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -170,8 +170,19 @@ function start(opts = {}) {
       const b = await readBody(req);
       const targets = resolveTargets(b.profiles || (b.profile ? [b.profile] : null));
       if (!targets) return send(res, 400, { error: 'Unknown account' });
-      const ids = targets.map((p) => jobs.submit({ type: 'check', profile: p, source: 'manual' }).id);
+      const ids = targets.map((p) => jobs.submit({ type: 'check', profile: p, source: b.profiles === 'all' ? 'all' : 'manual' }).id);
       return send(res, 200, { jobs: ids });
+    }
+
+    const jm = path.match(/^\/api\/jobs\/([a-f0-9]+)\/stop$/);
+    if (jm && m === 'POST') {
+      if (!jobs.cancel(jm[1])) return send(res, 404, { error: 'That task already finished' });
+      return send(res, 200, buildState());
+    }
+    if (path === '/api/stop' && m === 'POST') {
+      const b = await readBody(req);
+      jobs.cancelAll(b.source);
+      return send(res, 200, buildState());
     }
 
     return send(res, 404, { error: 'Not found' });
@@ -202,6 +213,7 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
         if (!isLoopback(req)) return send(res, 403, { error: 'forbidden' });
         if (path === '/ext/job' && req.method === 'GET') {
           const id = url.searchParams.get('id') || '';
+          if (jobs.isCancelled(id)) return send(res, 410, { error: 'cancelled' });
           const job = jobs.claim(id);
           return job ? send(res, 200, job) : send(res, 404, { error: 'No such job' });
         }
