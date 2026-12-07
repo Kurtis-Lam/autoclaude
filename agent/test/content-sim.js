@@ -32,6 +32,8 @@ send.addEventListener('click',()=>{window.__sentText=box.innerText;history.pushS
   limit: `<div id=app><div id=box contenteditable=true role=textbox style="min-height:40px"></div><div>You've hit your limit. Your limit will reset at 3:00 PM.</div></div>`,
   blockedAfterClick: `<div id=app><div id=box contenteditable=true role=textbox style="min-height:40px"></div><button aria-label="Send message" id=send>Send</button></div>
 <script>document.getElementById('send').addEventListener('click',()=>{document.body.insertAdjacentHTML('beforeend','<p>You\\'ve reached your usage limit. It resets in 2 hours 10 minutes.</p>');});</script>`,
+  modal: `<div id=app><div id=box contenteditable=true role=textbox style="min-height:40px"></div><button aria-label="Send message" id=send disabled>Send</button></div>
+<script>setTimeout(()=>{document.body.insertAdjacentHTML('beforeend','<div role=dialog><h2>Upgrade to keep chatting</h2><p>You hit your 5-hour message limit. It resets at 9:30 PM, or you can upgrade for higher limits.</p></div>');},1500);window.__sentText=undefined;document.getElementById('send').addEventListener('click',()=>{window.__sentText='SENT';});</script>`,
   login: `<form><input type=email name=email placeholder=email><button>Continue</button></form>`
 };
 
@@ -62,10 +64,10 @@ send.addEventListener('click',()=>{window.__sentText=box.innerText;history.pushS
       return { ok: true };
     })() } };`;
 
-  async function run(label, pageMode, startPath) {
+  async function run(label, pageMode, startPath, kind) {
     mode = pageMode;
     launched.length = 0;
-    const r = await call('/api/send', 'POST', { profiles: ['Default'], message: 'hi' });
+    const r = kind === 'check' ? await call('/api/check', 'POST', { profiles: ['Default'] }) : await call('/api/send', 'POST', { profiles: ['Default'], message: 'hi' });
     const id = r.jobs[0];
     for (let i = 0; i < 50 && !launched.length; i++) await sleep(100);
     assert.ok(launched.length, label + ': agent did not launch Chrome');
@@ -112,6 +114,25 @@ send.addEventListener('click',()=>{window.__sentText=box.innerText;history.pushS
   assert.strictEqual(out.job.status, 'failed');
   assert.match(out.job.detail, /Not logged in/);
   console.log('ok  logged out: "' + out.job.detail + '"');
+
+  await sleep(3200);
+  app.data.lastSent = {};
+  app.data.avail = {};
+  out = await run('check without popup', 'free', '/new', 'check');
+  assert.strictEqual(out.job.status, 'done', 'check: ' + out.job.detail);
+  assert.strictEqual(out.sentText, undefined);
+  assert.strictEqual(out.state.profiles[0].status, 'can_send');
+  assert.strictEqual(out.state.profiles[0].lastSentAt, null);
+  console.log('ok  check: no popup within 5s -> can send, nothing sent, 5h timer untouched');
+
+  await sleep(3200);
+  out = await run('check with popup', 'modal', '/new', 'check');
+  assert.strictEqual(out.job.status, 'failed');
+  assert.strictEqual(out.job.detail, 'limit-reached');
+  assert.strictEqual(out.sentText, undefined);
+  assert.strictEqual(out.state.profiles[0].status, 'cant_send');
+  assert.match(out.state.profiles[0].resetText, /9:30/);
+  console.log('ok  check: "Upgrade to keep chatting" popup -> can\'t send, reset ' + out.state.profiles[0].resetText);
 
   await browser.close();
   pageSrv.close();
