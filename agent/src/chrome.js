@@ -12,12 +12,6 @@ function dataDir() {
   return path.join(h, '.config', 'google-chrome');
 }
 
-function profileSortKey(dir) {
-  if (dir === 'Default') return 0;
-  const m = dir.match(/^Profile (\d+)$/);
-  return m ? Number(m[1]) : 1000;
-}
-
 function avatarInfo(base, dir, c) {
   const names = [c.gaia_picture_file_name, 'Google Profile Picture.png'];
   for (const n of names) {
@@ -63,7 +57,7 @@ function listProfiles() {
     const c = cache[dir] || {};
     out.push({ dir, name: c.name || c.gaia_name || dir, email: c.user_name || '', pic: avatarInfo(base, dir, c), picUrl: avatarUrl(c) });
   }
-  out.sort((a, b) => profileSortKey(a.dir) - profileSortKey(b.dir) || a.dir.localeCompare(b.dir));
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.dir.localeCompare(b.dir));
   return out;
 }
 
