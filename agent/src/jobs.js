@@ -45,6 +45,25 @@ class Jobs {
     return job;
   }
 
+  isCancelled(id) {
+    const j = this.map.get(id);
+    return !!(j && j.cancelled);
+  }
+
+  cancel(id) {
+    const j = this.map.get(id);
+    if (!j || j.finished) return false;
+    j.cancelled = true;
+    this.finish(j, false, 'Stopped from the app');
+    return true;
+  }
+
+  cancelAll(source) {
+    let n = 0;
+    for (const j of this.recent.slice()) if ((!source || j.source === source) && this.cancel(j.id)) n++;
+    return n;
+  }
+
   async exec(job) {
     if (job.finished) return;
     const port = this.store.data.settings.port;
@@ -59,7 +78,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim) await sleep(3000);
+    if (!this.sim && !job.cancelled) await sleep(3000);
   }
 
   arm(job, ms) {
@@ -86,8 +105,17 @@ class Jobs {
 
   report(id, r) {
     const j = this.map.get(id);
-    if (!j || j.finished) return { ok: false, cancelled: false };
+    if (!j) return { ok: false, cancelled: false };
     const status = r.status;
+    if (j.finished) {
+      if (j.cancelled && status === 'done') {
+        j.cancelled = false;
+        j.finished = false;
+        this.finish(j, true, 'sent before the stop arrived');
+        return { ok: false, cancelled: true };
+      }
+      return { ok: false, cancelled: !!j.cancelled };
+    }
     if (status === 'heartbeat') return { ok: true, cancelled: false };
     if (status === 'progress' || status === 'running') {
       j.status = 'running';
@@ -116,7 +144,7 @@ class Jobs {
     job.detail = String(detail || '').slice(0, 300);
     d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source };
     d.conn = d.conn || {};
-    d.conn[job.profile] = { ok: ok || job.detail === 'limit-reached', at: now, detail: job.detail };
+    if (!job.cancelled) d.conn[job.profile] = { ok: ok || job.detail === 'limit-reached', at: now, detail: job.detail };
     if (ok) {
       if (job.type === 'send') d.lastSent[job.profile] = now;
       d.avail[job.profile] = { canSend: true, at: now };
@@ -124,7 +152,7 @@ class Jobs {
       const r = parseReset(data && data.text, now, d.settings.tz);
       d.avail[job.profile] = { canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt };
     }
-    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
+    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     this.store.save();
     job.resolve();
   }
