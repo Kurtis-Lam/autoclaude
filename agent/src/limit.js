@@ -1,0 +1,41 @@
+'use strict';
+const T = require('./timeutil');
+
+const LIMIT_RE = /(you(?:'|\u2019)ve (?:hit|reached) (?:your|the|a)[^.]{0,30}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+
+function limitSnippet(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const m = t.match(LIMIT_RE);
+  if (!m) return null;
+  return t.slice(Math.max(0, m.index - 40), m.index + 220);
+}
+
+function parseReset(text, now, tz) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const out = { resetText: '', resetAt: null };
+  const rel = t.match(/(?:in|after)\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:and\s+)?(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
+  if (rel && (rel[1] || rel[2])) {
+    const ms = ((+rel[1] || 0) * 60 + (+rel[2] || 0)) * 60e3;
+    out.resetAt = now + ms;
+    out.resetText = rel[0].trim();
+    return out;
+  }
+  const abs = t.match(/(?:at|until|after|reset(?:s)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (abs) {
+    let h = +abs[1];
+    const mi = +(abs[2] || 0);
+    const ap = (abs[3] || '').toLowerCase();
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    if (h <= 23 && mi <= 59 && (ap || abs[2])) {
+      const day = T.parts(now, tz).date;
+      let ts = T.zonedEpoch(day, h, mi, tz);
+      if (ts <= now) ts = T.zonedEpoch(T.addDays(day, 1), h, mi, tz);
+      out.resetAt = ts;
+      out.resetText = abs[0].replace(/^(at|until|after|resets?)\s+/i, '').trim();
+    }
+  }
+  return out;
+}
+
+module.exports = { limitSnippet, parseReset, LIMIT_RE };
