@@ -5,8 +5,9 @@ const { parseReset } = require('./limit');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RUN_TIMEOUT = 120e3;
 const CAPTCHA_TIMEOUT = 15 * 60e3;
-const MODEL = 'Haiku 5.5';
-const EFFORT = 'Low';
+const MODELS = ['Haiku', 'Sonnet'];
+const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
+const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
 
 class Jobs {
   constructor({ store, launch, sim }) {
@@ -19,14 +20,17 @@ class Jobs {
   }
 
   submit(o) {
+    const st = this.store.data.settings;
+    const model = pick(MODELS, o.model) || pick(MODELS, st.model) || MODELS[0];
+    const effort = pick(EFFORTS, o.effort) || pick(EFFORTS, st.effort) || EFFORTS[0];
     const job = {
       id: crypto.randomBytes(12).toString('hex'),
       type: o.type === 'check' ? 'check' : 'send',
       profile: o.profile,
       message: o.message || 'hi',
       selectModel: true,
-      model: MODEL,
-      effort: EFFORT,
+      model,
+      effort,
       requireEffort: true,
       closeWindow: false,
       source: o.source || 'manual',
@@ -165,4 +169,4 @@ class Jobs {
   }
 }
 
-module.exports = { Jobs };
+module.exports = { Jobs, MODELS, EFFORTS, pick };
