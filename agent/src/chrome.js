@@ -18,6 +18,34 @@ function profileSortKey(dir) {
   return m ? Number(m[1]) : 1000;
 }
 
+function avatarInfo(base, dir, c) {
+  const names = [c.gaia_picture_file_name, 'Google Profile Picture.png'];
+  for (const n of names) {
+    if (typeof n !== 'string' || !n || n !== path.basename(n)) continue;
+    const f = path.join(base, dir, n);
+    try {
+      const st = fs.statSync(f);
+      if (st.isFile() && st.size > 0 && st.size <= 3e6) return { file: f, mtime: Math.floor(st.mtimeMs) };
+    } catch (e) {}
+  }
+  return null;
+}
+
+function avatarUrl(c) {
+  const u = c.last_downloaded_gaia_picture_url_with_size;
+  if (typeof u !== 'string') return '';
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && /(^|\.)googleusercontent\.com$/.test(x.hostname) ? u : '';
+  } catch (e) { return ''; }
+}
+
+function avatarBuffer(dir) {
+  const p = listProfiles().find((x) => x.dir === dir);
+  if (!p || !p.pic) return null;
+  try { return { data: fs.readFileSync(p.pic.file), mtime: p.pic.mtime }; } catch (e) { return null; }
+}
+
 function listProfiles() {
   const base = dataDir();
   const out = [];
@@ -33,7 +61,7 @@ function listProfiles() {
   for (const dir of dirs) {
     if (!fs.existsSync(path.join(base, dir))) continue;
     const c = cache[dir] || {};
-    out.push({ dir, name: c.name || c.gaia_name || dir, email: c.user_name || '' });
+    out.push({ dir, name: c.name || c.gaia_name || dir, email: c.user_name || '', pic: avatarInfo(base, dir, c), picUrl: avatarUrl(c) });
   }
   out.sort((a, b) => profileSortKey(a.dir) - profileSortKey(b.dir) || a.dir.localeCompare(b.dir));
   return out;
@@ -68,4 +96,4 @@ function launch(profileDir, url) {
   child.unref();
 }
 
-module.exports = { listProfiles, launch, dataDir };
+module.exports = { listProfiles, launch, dataDir, avatarBuffer };
