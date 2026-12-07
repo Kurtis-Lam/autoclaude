@@ -10,6 +10,8 @@
   var offlineErr = {};
   var waking = {};
   var timer = null;
+  var enter = null;
+  var avOK = {};
 
   var IC = {
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M17 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/>',
@@ -57,6 +59,13 @@
     var m = Math.round(Math.abs(ts - now) / 60000);
     var t = m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm';
     return ts >= now ? 'in ' + t : t + ' ago';
+  }
+  function avatarHTML(d, p) {
+    var letter = esc((p.name || '?').charAt(0).toUpperCase());
+    var local = p.avatar && d.active ? d.active + '/api/avatar/' + encodeURIComponent(p.dir) + '?v=' + p.avatar + '&token=' + encodeURIComponent(d.token) : '';
+    var src = local || p.avatarUrl || '';
+    var img = src ? '<img class="av-img' + (avOK[src] ? ' ld' : '') + '" alt="" src="' + esc(src) + '"' + (local && p.avatarUrl ? ' data-fb="' + esc(p.avatarUrl) + '"' : '') + '>' : '';
+    return '<div class="avatar" style="--h:' + hue(p.dir) + '">' + letter + img + '</div>';
   }
   function hue(str) { var h = 0; for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 360; return h; }
 
@@ -172,6 +181,14 @@
     o.className = 'overlay';
     o.innerHTML = '<div class="sheet">' + html + '</div>';
     o.addEventListener('click', function (e) { if (e.target === o) o.remove(); });
+    var gone = false;
+    var kill = Element.prototype.remove;
+    o.remove = function () {
+      if (gone) return;
+      gone = true;
+      o.classList.add('out');
+      setTimeout(function () { kill.call(o); }, 200);
+    };
     document.body.appendChild(o);
     return o;
   }
@@ -213,8 +230,8 @@
     }).join('') + '</nav>';
     var body = '';
     if (offlineErr[d.id] || on === false) body += offlineHTML(d, s);
-    if (s) body += view.tab === 'accounts' ? accountsHTML(s) : view.tab === 'schedule' ? scheduleHTML(s) : view.tab === 'activity' ? activityHTML(s) : settingsHTML(d, s);
-    else if (!offlineErr[d.id] && on !== false) body += '<div class="empty"><span class="spin" style="display:inline-block"></span><br>Loading…</div>';
+    if (s) body += view.tab === 'accounts' ? accountsHTML(d, s) : view.tab === 'schedule' ? scheduleHTML(s) : view.tab === 'activity' ? activityHTML(s) : settingsHTML(d, s);
+    else if (!offlineErr[d.id] && on !== false) body += '<div class="skel"></div><div class="skel"></div><div class="skel" style="height:140px"></div>';
     return head + '<div class="content">' + body + '</div>' + nav;
   }
 
@@ -243,7 +260,7 @@
       (active.length > 1 ? '<button class="btn small danger" data-a="stop-all">Stop all</button>' : '') + '</div>' + rows + '</div>';
   }
 
-  function accountsHTML(s) {
+  function accountsHTML(d, s) {
     var tz = s.tz, now = s.now;
     var active = activeJobs(s);
     var n = { can_send: 0, cant_send: 0, unknown: 0 };
@@ -252,14 +269,14 @@
     out += '<div class="card"><div class="line"><div class="grow"><div class="title">' + s.profiles.length + ' account' + (s.profiles.length === 1 ? '' : 's') + '</div>' +
       '<div class="summary"><span class="pill can_send">' + n.can_send + ' can send</span><span class="pill cant_send">' + n.cant_send + " can't</span><span class=\"pill\">" + n.unknown + ' not checked</span></div></div></div>' +
       '<div class="actions"><button class="btn tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button><button class="btn primary" data-a="send" data-p="*">' + ic('send') + 'Send to all</button></div>' +
-      '<div class="note" style="margin:8px 0 0">Checking sends “' + esc(s.settings.defaultMessage) + '” and sees whether Claude lets it through.</div></div>';
+      '<div class="note" style="margin:8px 0 0">Checking opens Claude and watches for the usage-limit popup for 5 seconds. If it does not appear, the account can still send. Nothing is sent.</div></div>';
     if (!s.profiles.length) out += '<div class="card empty">No Chrome profiles found on this laptop.</div>';
     s.profiles.forEach(function (p) {
       var mine = active.filter(function (j) { return j.profile === p.dir; });
       var lines = [];
-      if (p.status === 'can_send') lines.push('<div><b>Last check passed</b> · ' + rel(p.checkedAt, now) + '</div>');
-      else if (p.status === 'cant_send') lines.push('<div class="badtxt"><b>Claude blocked the message</b> · ' + rel(p.checkedAt, now) + '</div>' +
-        (p.resetText ? '<div>Resets ' + esc(p.resetText) + (p.resetAt ? ' (' + clock(p.resetAt, tz, true) + ')' : '') + '</div>' : '<div>Check again in a few hours.</div>'));
+      if (p.status === 'can_send') lines.push('<div><b>No limit popup</b> · ' + rel(p.checkedAt, now) + '</div>');
+      else if (p.status === 'cant_send') lines.push('<div class="badtxt"><b>Usage limit reached</b> · ' + rel(p.checkedAt, now) + '</div>' +
+        (p.resetText ? '<div>Resets ' + esc(p.resetText) + (p.resetAt ? ' (' + clock(p.resetAt, tz, true) + ')' : '') + '</div>' : '<div>Check again later.</div>'));
       else lines.push('<div>Not checked yet. Tap Check to test.</div>');
       if (p.lastSentAt) lines.push('<div>Last message ' + clock(p.lastSentAt, tz, true) + ' (' + rel(p.lastSentAt, now) + ')' + (p.nextAutoAllowedAt ? ' · next auto-send after ' + clock(p.nextAutoAllowedAt, tz, true) : '') + '</div>');
       var lr = p.lastResult;
@@ -267,7 +284,7 @@
       var btns = mine.length
         ? '<div class="actions">' + mine.map(function (j) { return '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '">' + ic('stop') + 'Stop ' + (j.type === 'check' ? 'check' : 'sending') + '</button>'; }).join('') + '</div>'
         : '<div class="actions"><button class="btn" data-a="check" data-p="' + esc(p.dir) + '">' + ic('refresh') + 'Check</button><button class="btn primary" data-a="send" data-p="' + esc(p.dir) + '">' + ic('send') + 'Send message</button></div>';
-      out += '<div class="card acct"><div class="line"><div class="avatar" style="--h:' + hue(p.dir) + '">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</div>' +
+      out += '<div class="card acct"><div class="line">' + avatarHTML(d, p) +
         '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
         '<span class="pill ' + (p.busy ? 'busy' : p.status) + '">' + (p.busy ? 'Working' : STATUS[p.status]) + '</span></div>' +
         '<div class="state">' + lines.join('') + '</div>' + btns + '</div>';
@@ -330,7 +347,7 @@
     };
     var inp = function (k, label, type, ph) { return '<label class="f">' + label + '</label><input type="' + (type || 'text') + '" id="st-' + k + '" value="' + esc(st[k]) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '>'; };
     return '<div class="section-title">Laptop</div><div class="card">' + inp('name', 'Device name') + inp('tz', 'Time zone (where the laptop is)') + '</div>' +
-      '<div class="section-title">Message</div><div class="card">' + inp('defaultMessage', 'Default message (also used by Check)') +
+      '<div class="section-title">Message</div><div class="card">' + inp('defaultMessage', 'Default message') +
       '<div style="margin-top:10px">' + chk('closeWindow', 'Close Chrome after sending') + '</div></div>' +
       '<div class="section-title">Model (paid plans only)</div><div class="card">' +
       chk('selectModel', 'Choose a model before sending', '<div class="sub">Leave off on the free plan. Claude then sends with whatever model is selected.</div>') +
@@ -347,6 +364,10 @@
 
   function render() {
     $app.innerHTML = view.name === 'home' ? homeHTML() : deviceHTML();
+    var e = enter;
+    enter = null;
+    $app.className = e ? 'enter-' + e : '';
+    if (e) [].forEach.call($app.querySelectorAll('.content > *'), function (el, i) { el.style.setProperty('--i', Math.min(i, 8)); });
   }
 
   async function refreshHome() {
@@ -360,6 +381,7 @@
     if (!d || waking[d.id]) return;
     try {
       var s = await api(d, '/api/state');
+      if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       online[d.id] = true; delete offlineErr[d.id];
       var macs = (s.info && s.info.macs) || [];
@@ -375,7 +397,7 @@
       schedulePoll();
     }, busy ? 2000 : 8000);
   }
-  function go(v) { view = v; render(); if (v.name === 'device') refresh(); else refreshHome(); schedulePoll(); }
+  function go(v) { enter = v.name === 'home' ? 'back' : 'fwd'; view = v; render(); if (v.name === 'device') refresh(); else refreshHome(); schedulePoll(); }
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { if (view.name === 'device') refresh(); else refreshHome(); } });
 
   function pairSheet() {
@@ -458,7 +480,7 @@
       else if (a === 'open') go({ name: 'device', id: el.dataset.id, tab: 'accounts' });
       else if (a === 'home') go({ name: 'home' });
       else if (a === 'reload') { toast('Refreshing'); if (d) online[d.id] = undefined; refresh(); }
-      else if (a === 'tab') { view.tab = el.dataset.t; render(); window.scrollTo(0, 0); }
+      else if (a === 'tab') { if (view.tab !== el.dataset.t) enter = 'fade'; view.tab = el.dataset.t; render(); window.scrollTo(0, 0); }
       else if (a === 'send') sendSheet(el.dataset.p);
       else if (a === 'check') {
         var p = el.dataset.p;
@@ -491,5 +513,29 @@
     }
   });
 
+  document.addEventListener('load', function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('av-img')) { avOK[t.getAttribute('src')] = true; t.classList.add('ld'); }
+  }, true);
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (!t || !t.classList || !t.classList.contains('av-img')) return;
+    var fb = t.getAttribute('data-fb');
+    if (fb) { t.removeAttribute('data-fb'); t.src = fb; } else t.remove();
+  }, true);
+
+  function hideSplash() {
+    var sp = document.getElementById('splash');
+    if (!sp) return;
+    var wait = Math.max(0, 1500 - (Date.now() - (window.__t0 || Date.now())));
+    setTimeout(function () {
+      enter = 'fade';
+      if (view.name === 'home') render();
+      sp.classList.add('out');
+      setTimeout(function () { sp.remove(); }, 650);
+    }, wait);
+  }
+
   go({ name: 'home' });
+  hideSplash();
 })();
