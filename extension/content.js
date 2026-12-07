@@ -10,6 +10,8 @@
   }
   if (!ctx || window.__acRunning) return;
   window.__acRunning = true;
+  const log = (...a) => { try { console.log('[AutoClaude]', ...a); } catch (e) {} };
+  log('job', ctx.id, 'on', location.pathname);
 
   class Stopped extends Error {}
   let stopped = false;
@@ -21,11 +23,13 @@
   };
   const ask = (msg) => chrome.runtime.sendMessage(Object.assign({ id: ctx.id, port: ctx.port }, msg));
   const report = async (status, detail, data) => {
+    log(status, detail || '');
     const r = await ask({ t: 'report', status, detail, data }).catch(() => null);
     if (r && r.cancelled) stopped = true;
     if (stopped) throw new Stopped();
   };
   const finish = async (ok, detail, data) => {
+    log(ok ? 'DONE' : 'FAILED', detail || '');
     clearInterval(beat);
     try { sessionStorage.removeItem(KEY); } catch (e) {}
     await ask({ t: 'report', status: ok ? 'done' : 'failed', detail, data }).catch(() => null);
@@ -49,12 +53,26 @@
     t = t.toLowerCase(); w = w.toLowerCase();
     return t.indexOf(w) === 0 && !/[a-z]/.test(t.charAt(w.length));
   };
-  const composer = () => document.querySelector('div[contenteditable="true"]');
+  const composer = () => {
+    const l = document.querySelectorAll('div[contenteditable="true"],textarea');
+    for (let i = 0; i < l.length; i++) if (vis(l[i])) return l[i];
+    return null;
+  };
   const selector = () =>
     document.querySelector('[data-testid="model-selector-dropdown"]') ||
     find('button', (t) => /(haiku|sonnet|opus|fable|mythos)/i.test(t));
   const bodyText = () => (document.body ? document.body.innerText : '');
   const MENU = '[role=menuitem],[role=option],[role=menuitemradio],[data-radix-collection-item]';
+
+  const LIMIT_RE = /(you(?:'|\u2019)ve (?:hit|reached) (?:your|the|a)[^.]{0,30}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+  const limitText = () => {
+    const t = bodyText().replace(/\s+/g, ' ');
+    const x = t.match(LIMIT_RE);
+    return x ? t.slice(Math.max(0, x.index - 40), x.index + 220) : null;
+  };
+  const loggedOut = () =>
+    /^\/(login|logout|signup)/.test(location.pathname) ||
+    !!document.querySelector('input[type=email],input[name=email]') && !composer();
 
   const captcha = () => {
     const t = bodyText().toLowerCase();
@@ -76,31 +94,13 @@
     return null;
   }
 
-  const limitHit = () =>
-    /(you(?:'|’)ve (?:hit|reached) your (?:usage |message |session )?limit|usage limit reached|you(?:'|’)re out of (?:free )?messages|you(?:'|’)ve run out of)/i.test(bodyText());
-
-  async function runUsage(job) {
-    await report('progress', 'reading usage page');
-    const ok = await waitFor(() => /usage/i.test(bodyText()) && /%/.test(bodyText()), 45);
-    if (!ok) return finish(false, 'Usage page did not show percentages (not logged in, or layout changed)');
-    await sleep(1500);
-    return finish(true, 'usage read', { text: bodyText().slice(0, 6000) });
-  }
-
-  async function runSend(job) {
-    await report('progress', 'waiting for chat box');
-    const c = await waitFor(() => { const e = composer(); return e && vis(e) ? e : null; }, job.pageTimeout || 60);
-    if (!c) return finish(false, 'Chat box not found (not logged in to claude.ai in this profile?)');
-    await sleep(1500);
-    if (limitHit()) return finish(false, 'limit-reached');
-
+  async function chooseModel(job) {
     await report('progress', 'selecting model');
     let b = selector();
     if (b) fire(b);
     await sleep(1000);
     const pick = () => {
-      const N = job.model;
-      const x = find(MENU, (t) => norm(t).indexOf(norm(N)) >= 0);
+      const x = find(MENU, (t) => norm(t).indexOf(norm(job.model)) >= 0);
       if (x) { fire(x); return 'ok'; }
       const more = find(MENU + ',button', (t) => /more models/i.test(t));
       if (more) { fire(more); return 'more'; }
@@ -111,8 +111,7 @@
     await sleep(1000);
 
     const effort = () => {
-      const E = job.effort;
-      const l = find(MENU + ',[role=radio],[role=tab],button', (t) => starts(t, E));
+      const l = find(MENU + ',[role=radio],[role=tab],button', (t) => starts(t, job.effort));
       if (l) { fire(l); return 'ok'; }
       const o = find('button,[role=button]', (t) => /effort|thinking/i.test(t));
       if (o) { fire(o); return 'opened'; }
@@ -127,31 +126,74 @@
       if (eff === 'none') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
     }
     await sleep(1000);
-
     const mb = selector();
-    if (!mb || norm(txt(mb)).indexOf(norm(job.model)) < 0) return finish(false, `Model not confirmed as ${job.model}; nothing sent`);
-    if (eff !== 'ok' && job.requireEffort) return finish(false, `Effort ${job.effort} not confirmed; nothing sent`);
+    if (!mb || norm(txt(mb)).indexOf(norm(job.model)) < 0) return `Model not confirmed as ${job.model}; nothing sent`;
+    if (eff !== 'ok' && job.requireEffort) return `Effort ${job.effort} not confirmed; nothing sent`;
+    return null;
+  }
+
+  function typeInto(box, message) {
+    box.focus();
+    if (box.tagName === 'TEXTAREA') {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(box, message);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    document.execCommand('selectAll', false, null);
+    document.execCommand('insertText', false, message);
+    if (txt(box).indexOf(message.slice(0, 20)) < 0) {
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', message);
+        box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      } catch (e) {}
+    }
+  }
+  const boxText = (b) => (b.tagName === 'TEXTAREA' ? b.value : txt(b));
+
+  async function runSend(job) {
+    await report('progress', 'waiting for chat box');
+    const c = await waitFor(() => { if (loggedOut()) return 'out'; const e = composer(); return e || null; }, job.pageTimeout || 60);
+    if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
+    if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
+    await sleep(1500);
+    const pre = limitText();
+    if (pre) return finish(false, 'limit-reached', { text: pre });
+
+    if (job.selectModel) {
+      const bad = await chooseModel(job);
+      if (bad) return finish(false, bad);
+    }
 
     await report('progress', 'typing message');
     const box = composer();
     if (!box) return finish(false, 'Chat box disappeared');
-    box.focus();
-    document.execCommand('selectAll', false, null);
-    document.execCommand('insertText', false, job.message);
-    await sleep(500);
-    if (txt(composer() || box).indexOf(job.message.slice(0, 20)) < 0) return finish(false, 'Could not type the message');
-    await sleep(800);
+    typeInto(box, job.message);
+    await sleep(700);
+    if (boxText(composer() || box).indexOf(job.message.slice(0, 20)) < 0) return finish(false, 'Could not type the message into the chat box');
+    await sleep(600);
 
+    await report('progress', 'sending');
     clicked = true;
-    const sendBtn = document.querySelector('button[aria-label^=Send],[data-testid=send-button]');
-    if (sendBtn && !sendBtn.disabled) sendBtn.click();
+    const sendBtn = document.querySelector('button[aria-label="Send message"],button[aria-label^="Send"],[data-testid="send-button"]');
+    if (sendBtn && !sendBtn.disabled && vis(sendBtn)) sendBtn.click();
     else {
-      const e = composer();
+      const e = composer() || box;
       e.focus();
       ['keydown', 'keypress', 'keyup'].forEach((t) => e.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
     }
-    const sent = await waitFor(() => location.pathname.indexOf('/chat/') === 0, 30);
-    if (!sent) return finish(false, 'Message not confirmed as sent');
+    let blocked = null;
+    const sent = await waitFor(() => {
+      if (location.pathname.indexOf('/chat/') === 0) return true;
+      blocked = limitText();
+      return !!blocked;
+    }, 30);
+    if (blocked) { clicked = false; return finish(false, 'limit-reached', { text: blocked }); }
+    if (!sent) { clicked = false; return finish(false, 'Message not confirmed as sent (the chat did not open)'); }
+    await sleep(4000);
+    const after = limitText();
+    if (after) return finish(false, 'limit-reached', { text: after });
     await finish(true, 'sent');
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
   }
@@ -171,8 +213,7 @@
       ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
     }, 2000);
     try {
-      if (job.type === 'usage') await runUsage(job);
-      else await runSend(job);
+      await runSend(job);
     } catch (e) {
       if (e instanceof Stopped) return abandon();
       await finish(false, 'Script error: ' + e.message);
