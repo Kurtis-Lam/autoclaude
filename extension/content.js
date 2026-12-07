@@ -38,7 +38,7 @@
   const fire = (e) => {
     ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((t) => {
       const C = t.indexOf('pointer') === 0 ? PointerEvent : MouseEvent;
-      e.dispatchEvent(new C(t, { bubbles: true, cancelable: true, view: window, button: 0, pointerId: 1, isPrimary: true }));
+      e.dispatchEvent(new C(t, { bubbles: true, cancelable: true, view: window, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
     });
   };
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -123,48 +123,96 @@
     if (menuOpen()) { fire(document.body); await sleep(500); }
   }
 
-  async function chooseModel(job) {
-    await report('progress', 'selecting model');
-    let b = selector();
+  const hover = (e) => {
+    ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove'].forEach((t) => {
+      const C = t.indexOf('pointer') === 0 ? PointerEvent : MouseEvent;
+      e.dispatchEvent(new C(t, { bubbles: true, cancelable: true, view: window, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    });
+  };
+  const modelRe = (m) => new RegExp(m.replace(/[^a-z]/gi, '') + '\\s*\\d+(?:\\.\\d+)?', 'i');
+  const readState = (job) => {
+    const mb = selector();
+    const text = mb ? txt(mb) : '';
+    const modelOk = norm(text).indexOf(norm(job.model)) >= 0;
+    const rest = text.replace(modelRe(job.model), '').trim();
+    return { text, modelOk, rest, effortOk: modelOk && !!rest && effortMatch(rest, job.effort) };
+  };
+  const menuDump = () =>
+    [].slice.call(document.querySelectorAll(MENU)).filter(vis).map((e) => txt(e).slice(0, 24)).slice(0, 10).join(' | ');
+  async function openMenu() {
+    if (menuOpen()) return true;
+    const b = selector();
     if (b) fire(b);
-    await sleep(1000);
-    const pick = () => {
+    for (let i = 0; i < 8; i++) {
+      await sleep(400);
+      if (menuOpen()) return true;
+    }
+    return false;
+  }
+
+  async function chooseModel(job) {
+    await report('progress', 'checking model');
+    let st = readState(job);
+    if (st.effortOk) return null;
+
+    await report('progress', 'selecting model');
+    if (!(await openMenu())) return `Could not open the model menu (selector shows "${st.text}"); nothing sent`;
+    if (!st.modelOk) {
       const want = norm(job.model);
       const hits = [];
       const l = document.querySelectorAll(MENU);
       for (let i = 0; i < l.length; i++) if (vis(l[i]) && norm(txt(l[i])).indexOf(want) >= 0) hits.push(l[i]);
-      if (hits.length) {
-        hits.sort((x, y) => modelVersion(txt(y), job.model) - modelVersion(txt(x), job.model));
-        fire(hits[0]);
-        return 'ok';
+      if (!hits.length) {
+        const more = find(MENU + ',button', (t) => /more models/i.test(t));
+        if (more) {
+          fire(more);
+          await sleep(1000);
+          const l2 = document.querySelectorAll(MENU);
+          for (let i = 0; i < l2.length; i++) if (vis(l2[i]) && norm(txt(l2[i])).indexOf(want) >= 0) hits.push(l2[i]);
+        }
       }
-      const more = find(MENU + ',button', (t) => /more models/i.test(t));
-      if (more) { fire(more); return 'more'; }
-      return 'none';
-    };
-    let r = pick();
-    if (r === 'more') { await sleep(1000); r = pick(); }
-    await sleep(1000);
-
-    const effort = () => {
-      const l = find(MENU + ',[role=radio],[role=tab],button', (t) => effortMatch(t, job.effort));
-      if (l) { fire(l); return 'ok'; }
-      const o = find('button,[role=button]', (t) => /effort|thinking/i.test(t));
-      if (o) { fire(o); return 'opened'; }
-      return 'none';
-    };
-    let eff = effort();
-    if (eff === 'opened') { await sleep(1000); eff = effort(); }
-    else if (eff === 'none') {
-      b = selector(); if (b) fire(b);
-      await sleep(1000);
-      eff = effort();
+      if (!hits.length) return `Model ${job.model} not found in the menu (menu: ${menuDump()}); nothing sent`;
+      hits.sort((x, y) => modelVersion(txt(y), job.model) - modelVersion(txt(x), job.model));
+      fire(hits[0]);
+      await sleep(900);
     }
-    await sleep(1000);
+
+    st = readState(job);
+    let eff = st.effortOk ? 'ok' : 'none';
+    let dump = '';
+    for (let n = 0; n < 3 && eff !== 'ok'; n++) {
+      await report('progress', 'selecting effort');
+      if (!(await openMenu())) break;
+      const pickEffort = () => find(MENU + ',[role=radio],[role=tab],button', (t) => effortMatch(t, job.effort));
+      let item = pickEffort();
+      if (!item) {
+        const row = find(MENU + ',button,[role=button]', (t) => /^(effort|thinking)\b/i.test(t));
+        if (row) {
+          hover(row);
+          fire(row);
+          key('keydown', 'ArrowRight', 'ArrowRight', 39, row);
+          await sleep(900);
+          item = pickEffort();
+        }
+      }
+      if (item) {
+        fire(item);
+        eff = 'ok';
+        await sleep(900);
+      } else {
+        dump = menuDump();
+        await closeMenus();
+        await sleep(500);
+      }
+    }
+
+    await sleep(500);
     await closeMenus();
-    const mb = selector();
-    if (!mb || norm(txt(mb)).indexOf(norm(job.model)) < 0) return `Model not confirmed as ${job.model}; nothing sent`;
-    if (eff !== 'ok' && job.requireEffort) return `Effort ${job.effort} not confirmed; nothing sent`;
+    await sleep(500);
+    st = readState(job);
+    if (!st.modelOk) return `Model not confirmed as ${job.model} (selector shows "${st.text}"); nothing sent`;
+    if (st.rest && !effortMatch(st.rest, job.effort)) return `Effort ${job.effort} not confirmed (selector shows "${st.text}"); nothing sent`;
+    if (!st.rest && eff !== 'ok' && job.requireEffort) return `Effort ${job.effort} not found in the menu (menu: ${dump}); nothing sent`;
     return null;
   }
 
