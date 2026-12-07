@@ -79,8 +79,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   app.scheduler.tick(t9 + 60e3);
   app.scheduler.tick(t9 + 90e3);
   assert.strictEqual(app.jobs.recent.length, 2);
-  assert.ok(app.jobs.recent.every((j) => j.message === 'hi' && j.model === 'Haiku 5.5' && j.effort === 'Low'));
+  assert.ok(app.jobs.recent.every((j) => j.message === 'hi' && j.model === 'Haiku' && j.effort === 'Low'));
   await sleep(300);
+
+  r = await call('/api/send', 'POST', { profiles: ['Default'], message: 'x', model: 'sonnet', effort: 'max' });
+  const sj = app.jobs.map.get(r.body.jobs[0]);
+  assert.ok(sj.model === 'Sonnet' && sj.effort === 'Max');
+  assert.strictEqual((await call('/api/send', 'POST', { profiles: ['Default'], model: 'Opus' })).code, 400);
+  assert.strictEqual((await call('/api/send', 'POST', { profiles: ['Default'], effort: 'Ultra' })).code, 400);
+  await sleep(300);
+  r = await call('/api/settings', 'PUT', { model: 'Sonnet', effort: 'Extra' });
+  assert.deepStrictEqual(r.body.settings, { model: 'Sonnet', effort: 'Extra' });
+  assert.strictEqual((await call('/api/settings', 'PUT', { model: 'Opus' })).code, 400);
+  const dj = app.jobs.submit({ type: 'send', profile: 'Default' });
+  assert.ok(dj.model === 'Sonnet' && dj.effort === 'Extra');
+  await sleep(300);
+  await call('/api/settings', 'PUT', { model: 'Haiku', effort: 'Low' });
 
   app.data.conn = {};
   r = await call('/api/check', 'POST', { profiles: 'all' });
