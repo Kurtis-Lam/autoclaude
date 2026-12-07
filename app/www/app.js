@@ -213,19 +213,25 @@
 
   function accountsHTML(d, s) {
     var active = activeJobs(s);
-    var out = '<div class="section-title">Accounts <span>' + s.profiles.length + '</span><button class="btn small tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button></div>';
+    var all = active.some(function (j) { return j.source === 'all'; });
+    var out = '<div class="section-title">Accounts <span>' + s.profiles.length + '</span>' +
+      (all ? '<button class="btn small stop" data-a="stop-all">' + ic('stop') + 'Stop all</button>'
+        : '<button class="btn small tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button>') + '</div>';
     if (!s.profiles.length) out += '<div class="card empty">No Chrome profiles found on this laptop.</div>';
     s.profiles.forEach(function (p) {
       var captcha = active.some(function (j) { return j.profile === p.dir && j.status === 'captcha'; });
       var c = CONN[p.connection];
-      var off = p.busy ? ' disabled' : '';
+      var btn = function (type, cls, icon, label) {
+        var j = active.find(function (x) { return x.profile === p.dir && x.type === type; });
+        if (j) return '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '">' + ic('stop') + 'Stop</button>';
+        return '<button class="btn ' + cls + '" data-a="' + type + '" data-p="' + esc(p.dir) + '"' + (p.busy ? ' disabled' : '') + '>' + ic(icon) + label + '</button>';
+      };
       out += '<div class="card acct"><div class="line">' + avatarHTML(d, p) +
         '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
         '<span class="pill ' + c[0] + '"' + (p.error ? ' data-a="why" data-p="' + esc(p.dir) + '"' : '') + '>' + c[1] + '</span></div>' +
         usageHTML(p, s.now) +
         (captcha ? '<div class="state"><div class="badtxt">Finish the verification in Chrome</div></div>' : '') +
-        '<div class="actions"><button class="btn" data-a="check" data-p="' + esc(p.dir) + '"' + off + '>' + ic('usage') + 'Check usage</button>' +
-        '<button class="btn primary" data-a="send" data-p="' + esc(p.dir) + '"' + off + '>' + ic('send') + (p.busy ? 'Working' : 'Send message') + '</button></div></div>';
+        '<div class="actions">' + btn('check', '', 'usage', 'Check usage') + btn('send', 'primary', 'send', 'Send message') + '</div></div>';
     });
     return out;
   }
@@ -260,7 +266,7 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\./.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.[1-9]/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       online[d.id] = true; delete offlineErr[d.id];
@@ -360,8 +366,14 @@
       else if (a === 'send') sendSheet(el.dataset.p);
       else if (a === 'check') {
         var p = el.dataset.p;
+        el.disabled = true;
         await api(d, '/api/check', 'POST', { profiles: p === '*' ? 'all' : [p] });
         toast('Checking in Chrome on your laptop'); await refresh(); schedulePoll();
+      }
+      else if (a === 'stop' || a === 'stop-all') {
+        el.disabled = true;
+        cache[d.id] = a === 'stop' ? await api(d, '/api/jobs/' + el.dataset.j + '/stop', 'POST') : await api(d, '/api/stop', 'POST', { source: 'all' });
+        toast('Stopped'); render();
       }
       else if (a === 'sched-new') schedSheet(null);
       else if (a === 'sched-edit') schedSheet(cache[d.id].schedules.find(function (x) { return x.id === el.dataset.s; }));
@@ -370,7 +382,7 @@
           try { cache[d.id] = await api(d, '/api/schedules/' + el.dataset.s, 'DELETE'); render(); } catch (err) { toast(err.message); }
         });
       }
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(err.message); refresh(); }
   });
   document.addEventListener('change', async function (e) {
     var el = e.target;
