@@ -17,7 +17,7 @@ process.env.AUTOCLAUDE_CHROME_DIR = chromeDir;
 
 const T = require('../src/timeutil');
 const { validate } = require('../src/schedule');
-const { parseUsage } = require('../src/usage');
+const { parseReset, limitSnippet } = require('../src/limit');
 const { start } = require('../src/index');
 const power = require('../src/power');
 
@@ -28,9 +28,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(T.zonedEpoch('2026-12-06', 0, 0, 'Asia/Hong_Kong'), Date.UTC(2026, 11, 5, 16, 0));
   assert.strictEqual(T.parts(Date.UTC(2026, 11, 5, 16, 30), 'Asia/Hong_Kong').date, '2026-12-06');
 
-  const u = parseUsage('Plan usage limits Current session Resets in 2 hr 10 min 100% used Weekly limits Resets Thu 9:00 AM 12% used');
-  assert.strictEqual(u.session.percentUsed, 100);
-  assert.ok(u.limitReached);
+  const nowT = Date.UTC(2026, 11, 6, 2, 0);
+  const r1 = parseReset("You've hit your limit. Your limit will reset at 3:00 PM.", nowT, 'Asia/Hong_Kong');
+  assert.strictEqual(r1.resetAt, T.zonedEpoch('2026-12-06', 15, 0, 'Asia/Hong_Kong'));
+  const r2 = parseReset('Usage limit reached. Resets in 2 hours 30 minutes', nowT, 'Asia/Hong_Kong');
+  assert.strictEqual(r2.resetAt, nowT + 150 * 60e3);
+  assert.strictEqual(parseReset('Something else entirely', nowT, 'UTC').resetAt, null);
+  assert.ok(limitSnippet("Sorry. You've reached your usage limit until later"));
+  assert.strictEqual(limitSnippet('How can I help you today?'), null);
 
   const nm = (x) => x;
   assert.ok(validate([{ enabled: true, time: '01:00', profiles: 'all' }, { enabled: true, time: '05:59', profiles: 'all' }], ['A'], nm));
@@ -68,13 +73,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await call('/api/state');
   const w = r.body.profiles.find((p) => p.dir === 'Default');
   assert.ok(w.lastSentAt);
-  assert.strictEqual(w.status, 'session_active');
-  assert.ok(w.sessionEstimatedEndAt - w.lastSentAt === 5 * 3600e3);
+  assert.strictEqual(w.status, 'can_send');
+  assert.ok(w.nextAutoAllowedAt - w.lastSentAt === 5 * 3600e3);
 
-  r = await call('/api/usage', 'POST', { profiles: 'all' });
-  await sleep(600);
+  r = await call('/api/check', 'POST', { profiles: ['Profile 1'] });
+  assert.strictEqual(r.code, 200);
+  await sleep(500);
   r = await call('/api/state');
-  assert.strictEqual(r.body.profiles[1].usage.session.percentUsed, 37);
+  assert.strictEqual(r.body.profiles[1].status, 'can_send');
+  assert.ok(r.body.profiles[1].checkedAt);
+
+  app.jobs.recent.length = 0;
+  r = await call('/api/send', 'POST', { profile: 'Profile 1', message: 'limit please' });
+  await sleep(500);
+  r = await call('/api/state');
+  const lim = r.body.profiles[1];
+  assert.strictEqual(lim.status, 'cant_send');
+  assert.ok(lim.resetAt > Date.now() - 1000);
+  assert.match(lim.resetText, /3:00/);
+  app.data.avail['Profile 1'].resetAt = Date.now() - 1000;
+  r = await call('/api/state');
+  assert.strictEqual(r.body.profiles[1].status, 'unknown');
 
   app.data.lastSent = {};
   app.jobs.recent.length = 0;
