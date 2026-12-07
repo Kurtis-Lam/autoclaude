@@ -6,16 +6,19 @@ const store = require('./store');
 const T = require('./timeutil');
 const chrome = require('./chrome');
 const { Jobs } = require('./jobs');
-const { Scheduler, validate, COOLDOWN } = require('./schedule');
+const { Scheduler } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 
-const VERSION = '1.2.0';
+const VERSION = '2.0.0';
+const FALLBACK_RESET = 5 * 3600e3;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function start(opts = {}) {
   const d = store.load();
   if (opts.port) d.settings.port = opts.port;
+  Object.assign(d.settings, { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, wakeForSchedule: true, keepAwake: true });
+  d.queue = [];
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
         jobs.claim(job.id);
@@ -31,11 +34,6 @@ function start(opts = {}) {
   const jobs = new Jobs({ store, launch, sim });
   const waker = new power.Waker({ store });
   const scheduler = new Scheduler({ store, jobs, listProfiles: chrome.listProfiles });
-
-  const nameOf = (dir) => {
-    const p = chrome.listProfiles().find((x) => x.dir === dir);
-    return p ? p.name : dir;
-  };
 
   function send(res, code, obj, extra) {
     res.writeHead(code, Object.assign({
@@ -71,26 +69,17 @@ function start(opts = {}) {
   }
 
   function profileView(p, now) {
-    const ls = d.lastSent[p.dir] || 0;
-    const av = d.avail[p.dir] || null;
-    const sessionActive = ls && now < ls + COOLDOWN;
-    let status = 'unknown';
-    if (av && av.canSend) status = 'can_send';
-    else if (av && av.canSend === false) {
-      const until = av.resetAt || av.at + COOLDOWN;
-      status = now < until ? 'cant_send' : 'unknown';
-    }
+    const av = d.avail[p.dir];
+    const c = (d.conn || {})[p.dir];
+    const limited = !!av && av.canSend === false && now < (av.resetAt || av.at + FALLBACK_RESET);
     return {
       dir: p.dir, name: p.name, email: p.email,
       avatar: p.pic ? p.pic.mtime : 0,
       avatarUrl: p.picUrl || '',
-      status,
-      checkedAt: av ? av.at : null,
-      resetText: status === 'cant_send' && av ? av.resetText || '' : '',
-      resetAt: status === 'cant_send' && av ? av.resetAt || null : null,
-      lastSentAt: ls || null,
-      nextAutoAllowedAt: sessionActive ? ls + COOLDOWN : null,
-      lastResult: d.lastResult[p.dir] || null,
+      connection: !c ? 'idle' : c.ok ? 'connected' : 'disconnected',
+      error: c && !c.ok ? c.detail : '',
+      usage: !av ? null : limited ? 'limited' : 'available',
+      resetAt: limited ? av.resetAt || null : null,
       busy: jobs.recent.some((j) => j.profile === p.dir && !j.finished)
     };
   }
@@ -98,15 +87,11 @@ function start(opts = {}) {
   function buildState() {
     const now = Date.now();
     return {
-      info: { id: d.deviceId, name: d.settings.name, platform: process.platform, version: VERSION, macs: power.macs() },
-      power: waker.view(),
+      info: { id: d.deviceId, name: d.settings.name, version: VERSION },
       now, tz: d.settings.tz,
-      settings: d.settings,
       profiles: chrome.listProfiles().map((p) => profileView(p, now)),
       schedules: d.schedules,
-      queue: d.queue.map((q) => ({ profile: q.profile, notBefore: q.notBefore, schedId: q.schedId })),
-      jobs: jobs.recent.slice(0, 12).map((j) => jobs.view(j)),
-      log: d.log.slice(0, 40)
+      jobs: jobs.recent.slice(0, 30).map((j) => jobs.view(j))
     };
   }
 
@@ -124,8 +109,6 @@ function start(opts = {}) {
   async function api(req, res, url, path) {
     const m = req.method;
     if (path === '/api/state' && m === 'GET') return send(res, 200, buildState());
-    if (path === '/api/log' && m === 'GET') return send(res, 200, d.log);
-
     const am = path.match(/^\/api\/avatar\/(.+)$/);
     if (am && m === 'GET') {
       let dir = '';
@@ -136,36 +119,14 @@ function start(opts = {}) {
       return res.end(a.data);
     }
 
-    if (path === '/api/settings' && m === 'PUT') {
-      const b = await readBody(req);
-      const s = d.settings;
-      if ('name' in b) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60) return send(res, 400, { error: 'Invalid name' }); s.name = b.name.trim(); }
-      if ('tz' in b) { if (typeof b.tz !== 'string' || !T.validTz(b.tz)) return send(res, 400, { error: 'Unknown time zone' }); s.tz = b.tz; }
-      for (const k of ['model', 'effort']) {
-        if (k in b) { if (typeof b[k] !== 'string' || !b[k].trim() || b[k].length > 40 || /["\\]/.test(b[k])) return send(res, 400, { error: 'Invalid ' + k }); s[k] = b[k].trim(); }
-      }
-      if ('defaultMessage' in b) { const mm = cleanMessage(b.defaultMessage); if (!mm) return send(res, 400, { error: 'Invalid default message' }); s.defaultMessage = mm; }
-      for (const k of ['selectModel', 'requireEffort', 'closeWindow', 'keepAwake', 'wakeForSchedule']) if (k in b) s[k] = !!b[k];
-      waker.force();
-      if ('graceMinutes' in b) { const g = Number(b.graceMinutes); if (!(g >= 0 && g <= 720)) return send(res, 400, { error: 'Invalid grace' }); s.graceMinutes = g; }
-      if ('publicUrl' in b) { if (typeof b.publicUrl !== 'string' || (b.publicUrl && !/^https?:\/\//.test(b.publicUrl))) return send(res, 400, { error: 'Invalid URL' }); s.publicUrl = b.publicUrl.trim(); }
-      store.save();
-      return send(res, 200, buildState());
-    }
-
     if (path === '/api/schedules' && m === 'POST') {
       const b = await readBody(req);
-      const targets = b.profiles === 'all' ? 'all' : resolveTargets(b.profiles);
-      const msg = cleanMessage(b.message);
+      const targets = resolveTargets(b.profiles);
       if (!TIME_RE.test(b.time || '')) return send(res, 400, { error: 'Time must be HH:MM (24h)' });
-      if (!msg) return send(res, 400, { error: 'Message is required (max 2000 chars)' });
-      if (!targets) return send(res, 400, { error: 'Pick "all" or valid accounts' });
-      const sc = { id: store.rid(), time: b.time, message: msg, profiles: targets, enabled: b.enabled !== false };
-      const err = validate([...d.schedules, sc], chrome.listProfiles().map((p) => p.dir), nameOf);
-      if (err) return send(res, 400, { error: err });
+      if (!targets) return send(res, 400, { error: 'Pick at least one account' });
+      const sc = { id: store.rid(), time: b.time, profiles: targets, enabled: true };
       d.schedules.push(sc);
       scheduler.markPast(sc);
-      store.log(`Schedule added: ${sc.time}`);
       store.save();
       waker.force();
       return send(res, 200, buildState());
@@ -177,7 +138,6 @@ function start(opts = {}) {
       if (i < 0) return send(res, 404, { error: 'Schedule not found' });
       if (m === 'DELETE') {
         d.schedules.splice(i, 1);
-        d.queue = d.queue.filter((q) => q.schedId !== sm[1]);
         store.save();
         waker.force();
         return send(res, 200, buildState());
@@ -186,13 +146,8 @@ function start(opts = {}) {
         const b = await readBody(req);
         const sc = Object.assign({}, d.schedules[i]);
         if ('time' in b) { if (!TIME_RE.test(b.time || '')) return send(res, 400, { error: 'Time must be HH:MM (24h)' }); sc.time = b.time; }
-        if ('message' in b) { const mm = cleanMessage(b.message); if (!mm) return send(res, 400, { error: 'Message is required' }); sc.message = mm; }
-        if ('profiles' in b) { const t = b.profiles === 'all' ? 'all' : resolveTargets(b.profiles); if (!t) return send(res, 400, { error: 'Invalid accounts' }); sc.profiles = t; }
+        if ('profiles' in b) { const t = resolveTargets(b.profiles); if (!t) return send(res, 400, { error: 'Pick at least one account' }); sc.profiles = t; }
         if ('enabled' in b) sc.enabled = !!b.enabled;
-        const next = d.schedules.slice();
-        next[i] = sc;
-        const err = validate(next, chrome.listProfiles().map((p) => p.dir), nameOf);
-        if (err) return send(res, 400, { error: err });
         d.schedules[i] = sc;
         if ('time' in b || ('enabled' in b && sc.enabled)) scheduler.markPast(sc);
         store.save();
@@ -205,7 +160,7 @@ function start(opts = {}) {
       const b = await readBody(req);
       const targets = resolveTargets(b.profiles || (b.profile ? [b.profile] : null));
       if (!targets) return send(res, 400, { error: 'Unknown account' });
-      const msg = b.message === undefined ? d.settings.defaultMessage : cleanMessage(b.message);
+      const msg = b.message === undefined ? 'hi' : cleanMessage(b.message);
       if (!msg) return send(res, 400, { error: 'Invalid message' });
       const ids = targets.map((p) => jobs.submit({ type: 'send', profile: p, message: msg, source: 'manual' }).id);
       return send(res, 200, { jobs: ids });
@@ -217,18 +172,6 @@ function start(opts = {}) {
       if (!targets) return send(res, 400, { error: 'Unknown account' });
       const ids = targets.map((p) => jobs.submit({ type: 'check', profile: p, source: 'manual' }).id);
       return send(res, 200, { jobs: ids });
-    }
-
-    const jm = path.match(/^\/api\/jobs\/([a-f0-9]+)\/stop$/);
-    if (jm && m === 'POST') {
-      if (!jobs.cancel(jm[1])) return send(res, 404, { error: 'That task already finished' });
-      return send(res, 200, buildState());
-    }
-    if (path === '/api/stop' && m === 'POST') {
-      const n = jobs.cancelAll();
-      d.queue = [];
-      store.save();
-      return send(res, 200, Object.assign(buildState(), { stopped: n }));
     }
 
     return send(res, 404, { error: 'Not found' });
@@ -259,7 +202,6 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
         if (!isLoopback(req)) return send(res, 403, { error: 'forbidden' });
         if (path === '/ext/job' && req.method === 'GET') {
           const id = url.searchParams.get('id') || '';
-          if (jobs.isCancelled(id)) return send(res, 410, { error: 'cancelled' });
           const job = jobs.claim(id);
           return job ? send(res, 200, job) : send(res, 404, { error: 'No such job' });
         }
