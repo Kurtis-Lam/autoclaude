@@ -94,14 +94,50 @@
     return null;
   }
 
+  const EFFORT_RE = {
+    low: /^low\b/i,
+    medium: /^(medium|med)\b/i,
+    high: /^high\b/i,
+    extra: /^(extra[\s-]*high|x[\s-]*high|extra)\b/i,
+    max: /^(max|maximum)\b/i
+  };
+  const effortMatch = (t, e) => (EFFORT_RE[String(e).toLowerCase()] || new RegExp('^' + e, 'i')).test(t);
+  const modelVersion = (t, name) => {
+    const m = t.match(new RegExp(name.replace(/[^a-z]/gi, '') + '\\s*(\\d+(?:\\.\\d+)?)', 'i'));
+    return m ? parseFloat(m[1]) : 0;
+  };
+  const key = (type, k, code, kc, target) =>
+    target.dispatchEvent(new KeyboardEvent(type, { key: k, code, keyCode: kc, which: kc, bubbles: true, cancelable: true }));
+  const menuOpen = () => {
+    const l = document.querySelectorAll('[role=menu],[role=listbox],[data-radix-popper-content-wrapper]');
+    for (let i = 0; i < l.length; i++) if (vis(l[i])) return true;
+    return false;
+  };
+  async function closeMenus() {
+    for (let i = 0; i < 3 && menuOpen(); i++) {
+      [document.activeElement, document.body].forEach((t) => {
+        if (t) { key('keydown', 'Escape', 'Escape', 27, t); key('keyup', 'Escape', 'Escape', 27, t); }
+      });
+      await sleep(500);
+    }
+    if (menuOpen()) { fire(document.body); await sleep(500); }
+  }
+
   async function chooseModel(job) {
     await report('progress', 'selecting model');
     let b = selector();
     if (b) fire(b);
     await sleep(1000);
     const pick = () => {
-      const x = find(MENU, (t) => norm(t).indexOf(norm(job.model)) >= 0);
-      if (x) { fire(x); return 'ok'; }
+      const want = norm(job.model);
+      const hits = [];
+      const l = document.querySelectorAll(MENU);
+      for (let i = 0; i < l.length; i++) if (vis(l[i]) && norm(txt(l[i])).indexOf(want) >= 0) hits.push(l[i]);
+      if (hits.length) {
+        hits.sort((x, y) => modelVersion(txt(y), job.model) - modelVersion(txt(x), job.model));
+        fire(hits[0]);
+        return 'ok';
+      }
       const more = find(MENU + ',button', (t) => /more models/i.test(t));
       if (more) { fire(more); return 'more'; }
       return 'none';
@@ -111,7 +147,7 @@
     await sleep(1000);
 
     const effort = () => {
-      const l = find(MENU + ',[role=radio],[role=tab],button', (t) => starts(t, job.effort));
+      const l = find(MENU + ',[role=radio],[role=tab],button', (t) => effortMatch(t, job.effort));
       if (l) { fire(l); return 'ok'; }
       const o = find('button,[role=button]', (t) => /effort|thinking/i.test(t));
       if (o) { fire(o); return 'opened'; }
@@ -123,9 +159,9 @@
       b = selector(); if (b) fire(b);
       await sleep(1000);
       eff = effort();
-      if (eff === 'none') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
     }
     await sleep(1000);
+    await closeMenus();
     const mb = selector();
     if (!mb || norm(txt(mb)).indexOf(norm(job.model)) < 0) return `Model not confirmed as ${job.model}; nothing sent`;
     if (eff !== 'ok' && job.requireEffort) return `Effort ${job.effort} not confirmed; nothing sent`;
@@ -152,6 +188,31 @@
   }
   const boxText = (b) => (b.tagName === 'TEXTAREA' ? b.value : txt(b));
 
+  async function typeMessage(message) {
+    for (let i = 0; i < 3; i++) {
+      const box = composer();
+      if (!box) { await sleep(500); continue; }
+      fire(box);
+      typeInto(box, message);
+      await sleep(700);
+      const cur = composer();
+      if (cur && boxText(cur).indexOf(message.slice(0, 20)) >= 0) return cur;
+      await sleep(500);
+    }
+    return null;
+  }
+  const sendButton = () => {
+    const l = document.querySelectorAll('button[aria-label="Send message"],button[aria-label^="Send"],[data-testid="send-button"]');
+    for (let i = 0; i < l.length; i++) if (vis(l[i])) return l[i];
+    return null;
+  };
+  const enabled = (b) => !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+  const pressEnter = (e) => {
+    e.focus();
+    ['keydown', 'keypress', 'keyup'].forEach((t) => e.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
+  };
+  const isSent = () => location.pathname.indexOf('/chat/') === 0 || !!document.querySelector('button[aria-label^="Stop"]');
+
   async function runSend(job) {
     await report('progress', 'waiting for chat box');
     let early = null;
@@ -166,33 +227,50 @@
     if (job.selectModel) {
       const bad = await chooseModel(job);
       if (bad) return finish(false, bad);
+      await report('progress', 'closing menu');
+      await closeMenus();
+      await sleep(700);
     }
 
     await report('progress', 'typing message');
-    const box = composer();
-    if (!box) return finish(false, 'Chat box disappeared');
-    typeInto(box, job.message);
-    await sleep(700);
-    if (boxText(composer() || box).indexOf(job.message.slice(0, 20)) < 0) return finish(false, 'Could not type the message into the chat box');
+    const box = await waitFor(composer, 15);
+    if (!box) return finish(false, 'Chat box disappeared after choosing the model');
+    const typed = await typeMessage(job.message);
+    if (!typed) return finish(false, 'Could not type the message into the chat box');
     await sleep(600);
 
     await report('progress', 'sending');
     clicked = true;
-    const sendBtn = document.querySelector('button[aria-label="Send message"],button[aria-label^="Send"],[data-testid="send-button"]');
-    if (sendBtn && !sendBtn.disabled && vis(sendBtn)) sendBtn.click();
-    else {
-      const e = composer() || box;
-      e.focus();
-      ['keydown', 'keypress', 'keyup'].forEach((t) => e.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
-    }
+    let how = '';
+    const attempt = async (preferEnter) => {
+      let btn = null;
+      for (let i = 0; i < 12 && !enabled(btn); i++) {
+        btn = sendButton();
+        if (!enabled(btn)) await sleep(500);
+      }
+      const e = composer() || typed;
+      if (enabled(btn) && !preferEnter) { btn.click(); how = 'clicked the send button'; }
+      else { pressEnter(e); how = enabled(btn) ? 'pressed Enter' : 'pressed Enter (send button ' + (btn ? 'stayed disabled' : 'not found') + ')'; }
+    };
     let blocked = null;
-    const sent = await waitFor(() => {
-      if (location.pathname.indexOf('/chat/') === 0) return true;
+    const confirmSent = (secs) => waitFor(() => {
+      if (isSent()) return true;
       blocked = limitText();
       return !!blocked;
-    }, 30);
+    }, secs);
+
+    await attempt(false);
+    let sent = await confirmSent(15);
+    if (!sent && !blocked) {
+      const cur = composer();
+      if (cur && boxText(cur).indexOf(job.message.slice(0, 20)) >= 0) {
+        await report('progress', 'retrying send');
+        await attempt(true);
+      }
+      sent = await confirmSent(20);
+    }
     if (blocked) { clicked = false; return finish(false, 'limit-reached', { text: blocked }); }
-    if (!sent) { clicked = false; return finish(false, 'Message not confirmed as sent (the chat did not open)'); }
+    if (!sent) { clicked = false; return finish(false, 'Message not confirmed as sent (the chat did not open; ' + how + ')'); }
     await sleep(4000);
     const after = limitText();
     if (after) return finish(false, 'limit-reached', { text: after });
