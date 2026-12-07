@@ -10,7 +10,7 @@ const { Scheduler, validate, COOLDOWN } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function start(opts = {}) {
@@ -82,6 +82,8 @@ function start(opts = {}) {
     }
     return {
       dir: p.dir, name: p.name, email: p.email,
+      avatar: p.pic ? p.pic.mtime : 0,
+      avatarUrl: p.picUrl || '',
       status,
       checkedAt: av ? av.at : null,
       resetText: status === 'cant_send' && av ? av.resetText || '' : '',
@@ -123,6 +125,16 @@ function start(opts = {}) {
     const m = req.method;
     if (path === '/api/state' && m === 'GET') return send(res, 200, buildState());
     if (path === '/api/log' && m === 'GET') return send(res, 200, d.log);
+
+    const am = path.match(/^\/api\/avatar\/(.+)$/);
+    if (am && m === 'GET') {
+      let dir = '';
+      try { dir = decodeURIComponent(am[1]); } catch (e) {}
+      const a = chrome.avatarBuffer(dir);
+      if (!a) return send(res, 404, { error: 'No picture' });
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400', 'Access-Control-Allow-Origin': '*' });
+      return res.end(a.data);
+    }
 
     if (path === '/api/settings' && m === 'PUT') {
       const b = await readBody(req);
