@@ -5,12 +5,12 @@ const { spawn } = require('child_process');
 const store = require('./store');
 const T = require('./timeutil');
 const chrome = require('./chrome');
-const { Jobs } = require('./jobs');
+const { Jobs, MODELS, EFFORTS, pick } = require('./jobs');
 const { Scheduler } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -89,6 +89,11 @@ function start(opts = {}) {
     return {
       info: { id: d.deviceId, name: d.settings.name, version: VERSION },
       now, tz: d.settings.tz,
+      settings: {
+        model: pick(MODELS, d.settings.model) || MODELS[0],
+        effort: pick(EFFORTS, d.settings.effort) || EFFORTS[0]
+      },
+      options: { models: MODELS, efforts: EFFORTS },
       profiles: chrome.listProfiles().map((p) => profileView(p, now)),
       schedules: d.schedules,
       jobs: jobs.recent.slice(0, 30).map((j) => jobs.view(j))
@@ -156,13 +161,31 @@ function start(opts = {}) {
       }
     }
 
+    if (path === '/api/settings' && (m === 'PUT' || m === 'POST')) {
+      const b = await readBody(req);
+      if ('model' in b) {
+        const v = pick(MODELS, b.model);
+        if (!v) return send(res, 400, { error: 'Model must be one of: ' + MODELS.join(', ') });
+        d.settings.model = v;
+      }
+      if ('effort' in b) {
+        const v = pick(EFFORTS, b.effort);
+        if (!v) return send(res, 400, { error: 'Effort must be one of: ' + EFFORTS.join(', ') });
+        d.settings.effort = v;
+      }
+      store.save();
+      return send(res, 200, buildState());
+    }
+
     if (path === '/api/send' && m === 'POST') {
       const b = await readBody(req);
       const targets = resolveTargets(b.profiles || (b.profile ? [b.profile] : null));
       if (!targets) return send(res, 400, { error: 'Unknown account' });
       const msg = b.message === undefined ? 'hi' : cleanMessage(b.message);
       if (!msg) return send(res, 400, { error: 'Invalid message' });
-      const ids = targets.map((p) => jobs.submit({ type: 'send', profile: p, message: msg, source: 'manual' }).id);
+      if (b.model !== undefined && !pick(MODELS, b.model)) return send(res, 400, { error: 'Model must be one of: ' + MODELS.join(', ') });
+      if (b.effort !== undefined && !pick(EFFORTS, b.effort)) return send(res, 400, { error: 'Effort must be one of: ' + EFFORTS.join(', ') });
+      const ids = targets.map((p) => jobs.submit({ type: 'send', profile: p, message: msg, model: b.model, effort: b.effort, source: 'manual' }).id);
       return send(res, 200, { jobs: ids });
     }
 
