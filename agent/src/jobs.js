@@ -149,7 +149,7 @@ class Jobs {
     job.detail = String(detail || '').slice(0, 300);
     d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source, cancelled: !!job.cancelled };
     if (ok) {
-      d.lastSent[job.profile] = now;
+      if (job.type === 'send') d.lastSent[job.profile] = now;
       d.avail[job.profile] = { canSend: true, at: now };
     } else if (job.detail === 'limit-reached') {
       const r = parseReset(data && data.text, now, d.settings.tz);
