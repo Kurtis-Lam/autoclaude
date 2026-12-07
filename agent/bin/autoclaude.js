@@ -30,7 +30,6 @@ function help() {
   autoclaude profiles            List detected Chrome profiles
   autoclaude send <dir|all> [m]  Send a message now (dir is e.g. Default or "Profile 1")
   autoclaude check <dir|all>     Test whether each account can still send a message
-  autoclaude stop                Stop every task that is queued or running
   autoclaude wake                Show the scheduled wake-ups (macOS)
   autoclaude wake-setup          One-time: allow AutoClaude to schedule Mac wake-ups (asks for your password)
   autoclaude wake-clear          Cancel every wake-up AutoClaude scheduled`);
@@ -71,8 +70,8 @@ function help() {
       try {
         const s = await local('/api/state', 'GET');
         console.log(`Agent running: ${s.info.name} (${s.info.id}) tz=${s.tz}`);
-        for (const p of s.profiles) console.log(`  ${p.dir.padEnd(12)} ${p.name.padEnd(20)} ${p.status}${p.lastSentAt ? '  last sent ' + new Date(p.lastSentAt).toLocaleString() : ''}`);
-        for (const x of s.schedules) console.log(`  schedule ${x.time} ${x.enabled ? 'on ' : 'off'} -> ${x.profiles === 'all' ? 'all' : x.profiles.join(', ')}: ${x.message}`);
+        for (const p of s.profiles) console.log(`  ${p.dir.padEnd(12)} ${p.name.padEnd(20)} ${p.connection}${p.usage ? '  ' + p.usage : ''}`);
+        for (const x of s.schedules) console.log(`  schedule ${x.time} ${x.enabled ? 'on ' : 'off'} -> ${x.profiles === 'all' ? 'all' : x.profiles.join(', ')}`);
       } catch (e) { console.log('Agent is not running (' + e.message + ')'); process.exitCode = 1; }
       break;
     }
@@ -85,12 +84,7 @@ function help() {
     case 'check': {
       if (!args[0]) return help();
       const r = await local('/api/check', 'POST', { profiles: args[0] === 'all' ? 'all' : [args[0]] });
-      console.log('Queued ' + r.jobs.length + ' check(s). Each one sends the default message.');
-      break;
-    }
-    case 'stop': {
-      const r = await local('/api/stop', 'POST');
-      console.log('Stopped ' + r.stopped + ' task(s).');
+      console.log('Queued ' + r.jobs.length + ' check(s). Nothing is sent.');
       break;
     }
     case 'wake': {
