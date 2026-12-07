@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { parseUsage } = require('./usage');
+const { parseReset } = require('./limit');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RUN_TIMEOUT = 120e3;
@@ -20,9 +20,10 @@ class Jobs {
     const s = this.store.data.settings;
     const job = {
       id: crypto.randomBytes(12).toString('hex'),
-      type: o.type || 'send',
+      type: o.type === 'check' ? 'check' : 'send',
       profile: o.profile,
       message: o.message || s.defaultMessage,
+      selectModel: !!s.selectModel,
       model: s.model,
       effort: s.effort,
       requireEffort: s.requireEffort,
@@ -44,13 +45,13 @@ class Jobs {
   }
 
   pendingSend(profile) {
-    return this.recent.some((j) => j.profile === profile && j.type === 'send' && !j.finished);
+    return this.recent.some((j) => j.profile === profile && !j.finished);
   }
 
   async exec(job) {
     if (job.finished) return;
     const port = this.store.data.settings.port;
-    const base = job.type === 'usage' ? 'https://claude.ai/settings/usage' : 'https://claude.ai/new';
+    const base = 'https://claude.ai/new';
     job.status = 'launching';
     job.startedAt = Date.now();
     this.arm(job, 90e3);
@@ -100,7 +101,7 @@ class Jobs {
     j.status = 'running';
     this.arm(j, RUN_TIMEOUT);
     return {
-      id: j.id, type: j.type, message: j.message, model: j.model, effort: j.effort,
+      id: j.id, type: j.type, message: j.message, selectModel: j.selectModel, model: j.model, effort: j.effort,
       requireEffort: j.requireEffort, closeWindow: j.closeWindow, pageTimeout: 60
     };
   }
@@ -110,9 +111,10 @@ class Jobs {
     if (!j) return { ok: false, cancelled: false };
     const status = r.status;
     if (j.finished) {
-      if (j.cancelled && status === 'done' && j.type === 'send') {
+      if (j.cancelled && status === 'done') {
         const d = this.store.data;
         d.lastSent[j.profile] = Date.now();
+        d.avail[j.profile] = { canSend: true, at: Date.now() };
         d.lastResult[j.profile] = { at: Date.now(), ok: true, type: 'send', detail: 'sent before the stop arrived', source: j.source };
         this.store.log(`[${j.profile}] send went through before the stop arrived`);
         this.store.save();
@@ -146,9 +148,13 @@ class Jobs {
     job.status = ok ? 'done' : 'failed';
     job.detail = String(detail || '').slice(0, 300);
     d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source, cancelled: !!job.cancelled };
-    if (ok && job.type === 'send') d.lastSent[job.profile] = now;
-    if (job.type === 'usage' && ok && data && data.text) d.usage[job.profile] = Object.assign({ at: now }, parseUsage(data.text));
-    if (!ok && job.detail === 'limit-reached') d.usage[job.profile] = { at: now, limitReached: true, source: 'send' };
+    if (ok) {
+      d.lastSent[job.profile] = now;
+      d.avail[job.profile] = { canSend: true, at: now };
+    } else if (job.detail === 'limit-reached') {
+      const r = parseReset(data && data.text, now, d.settings.tz);
+      d.avail[job.profile] = { canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt };
+    }
     this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     this.store.save();
     job.resolve();
