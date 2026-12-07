@@ -199,6 +199,16 @@
     return head + '<div class="content nonav">' + body + '</div>';
   }
 
+  var MODELS = ['Haiku', 'Sonnet'];
+  var EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
+  function optsHTML(list, cur) {
+    return list.map(function (x) { return '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+  }
+  function defaults(s) {
+    var st = (s && s.settings) || {};
+    return { model: st.model || MODELS[0], effort: st.effort || EFFORTS[0] };
+  }
+
   var OUTDATED = 'The laptop agent and this app are different versions. Run the installer again on the laptop.';
   var CONN = { connected: ['on', 'Connected'], disconnected: ['off', 'Disconnected'], idle: ['', 'Idle'] };
 
@@ -244,6 +254,7 @@
         '<div class="actions end"><button class="btn small" data-a="sched-edit" data-s="' + x.id + '">' + ic('edit') + 'Edit</button><button class="btn small danger" data-a="sched-del" data-s="' + x.id + '">' + ic('trash') + 'Delete</button></div></div>';
     }).join('');
     return '<div class="section-title">Scheduled \u201chi\u201d <button class="btn small primary" data-a="sched-new">' + ic('plus') + 'Add</button></div>' +
+      '<div class="hint" style="margin:0 0 8px">Scheduled sends use ' + esc(defaults(s).model) + ', ' + esc(defaults(s).effort) + ' effort. Change it in laptop options.</div>' +
       (rows || '<div class="card empty">No send times yet.</div>');
   }
 
@@ -266,7 +277,7 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\.[1-9]/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.([2-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       online[d.id] = true; delete offlineErr[d.id];
@@ -303,12 +314,20 @@
 
   function sendSheet(p) {
     var s = cache[view.id];
-    var o = sheet('<h2>Message ' + esc(name(s, p)) + '</h2><textarea id="m-text">hi</textarea><div class="hint">Sent with Haiku 5.5, Low effort.</div>' +
+    var df = defaults(s);
+    var o = sheet('<h2>Message ' + esc(name(s, p)) + '</h2><textarea id="m-text">hi</textarea>' +
+      '<label class="f">Model</label><select id="m-model">' + optsHTML(MODELS, df.model) + '</select>' +
+      '<label class="f">Effort</label><select id="m-effort">' + optsHTML(EFFORTS, df.effort) + '</select>' +
       '<div class="actions"><button class="btn" id="m-x">Cancel</button><button class="btn primary" id="m-go">' + ic('send') + 'Send</button></div><div class="err" id="m-err"></div>');
     o.querySelector('#m-x').onclick = function () { o.remove(); };
     o.querySelector('#m-go').onclick = async function () {
       try {
-        await api(dev(view.id), '/api/send', 'POST', { profiles: [p], message: o.querySelector('#m-text').value });
+        await api(dev(view.id), '/api/send', 'POST', {
+          profiles: [p],
+          message: o.querySelector('#m-text').value,
+          model: o.querySelector('#m-model').value,
+          effort: o.querySelector('#m-effort').value
+        });
         o.remove(); toast('Queued'); await refresh(); schedulePoll();
       } catch (e) { o.querySelector('#m-err').textContent = e.message; }
     };
@@ -335,13 +354,21 @@
   }
 
   function optionsSheet(d) {
-    var o = sheet('<h2>' + esc(d.name) + '</h2><label class="f">Add a remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788">' +
+    var df = defaults(cache[d.id]);
+    var o = sheet('<h2>' + esc(d.name) + '</h2>' +
+      '<label class="f">Scheduled sends: model</label><select id="o-model">' + optsHTML(MODELS, df.model) + '</select>' +
+      '<label class="f">Scheduled sends: effort</label><select id="o-effort">' + optsHTML(EFFORTS, df.effort) + '</select>' +
+      '<label class="f">Add a remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788">' +
       '<div class="actions"><button class="btn danger" id="o-del">Remove laptop</button><button class="btn primary" id="o-save">Save</button></div><div class="err" id="o-err"></div>');
-    o.querySelector('#o-save').onclick = function () {
+    o.querySelector('#o-save').onclick = async function () {
       var u = o.querySelector('#o-url').value.trim().replace(/\/+$/, '');
-      if (!/^https?:\/\/.+/.test(u)) { o.querySelector('#o-err').textContent = 'Enter an address starting with http://'; return; }
-      if (d.urls.indexOf(u) < 0) d.urls.push(u);
-      save(); o.remove(); refresh();
+      if (u && !/^https?:\/\/.+/.test(u)) { o.querySelector('#o-err').textContent = 'Enter an address starting with http://'; return; }
+      if (u && d.urls.indexOf(u) < 0) d.urls.push(u);
+      save();
+      try {
+        cache[d.id] = await api(d, '/api/settings', 'PUT', { model: o.querySelector('#o-model').value, effort: o.querySelector('#o-effort').value });
+      } catch (e) { o.querySelector('#o-err').textContent = e.message; return; }
+      o.remove(); render(); refresh();
     };
     o.querySelector('#o-del').onclick = function () {
       o.remove();
