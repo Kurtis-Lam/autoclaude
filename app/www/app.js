@@ -194,8 +194,8 @@
     var empty = '<div class="card empty"><div class="devicon" style="margin:0 auto 12px;width:56px;height:56px">' + ic('laptop') + '</div><div class="title">No laptop linked yet</div>' +
       '<ol class="steps"><li>Install the AutoClaude package on your laptop.</li><li>Run <b>autoclaude qr</b> there to show the pairing code.</li><li>Tap <b>Add laptop</b> below and scan it.</li></ol></div>';
     return '<div class="hero"><h1>Auto<span>Claude</span></h1><p>Your laptops and Claude accounts, from your phone.</p></div>' +
-      '<div class="content">' + (rows ? '<div class="section-title">Laptops <span>' + devices.length + '</span></div>' + rows : empty) + '</div>' +
-      '<button class="fab home" data-a="add">' + ic('plus') + 'Add laptop</button>';
+      '<div class="content nonav">' + (rows ? '<div class="section-title">Laptops <span>' + devices.length + '</span></div>' + rows : empty) +
+      '<button class="btn ' + (rows ? 'tonal' : 'primary') + ' block" data-a="add">' + ic('plus') + 'Add laptop</button></div>';
   }
 
   var TABS = [['accounts', 'Accounts', 'users'], ['schedule', 'Schedule', 'clock'], ['activity', 'Activity', 'activity'], ['settings', 'Settings', 'sliders']];
@@ -215,8 +215,7 @@
     if (offlineErr[d.id] || on === false) body += offlineHTML(d, s);
     if (s) body += view.tab === 'accounts' ? accountsHTML(s) : view.tab === 'schedule' ? scheduleHTML(s) : view.tab === 'activity' ? activityHTML(s) : settingsHTML(d, s);
     else if (!offlineErr[d.id] && on !== false) body += '<div class="empty"><span class="spin" style="display:inline-block"></span><br>Loading…</div>';
-    var fab = s && view.tab === 'schedule' ? '<button class="fab" data-a="sched-new">' + ic('plus') + 'Add send time</button>' : '';
-    return head + '<div class="content">' + body + '</div>' + fab + nav;
+    return head + '<div class="content">' + body + '</div>' + nav;
   }
 
   function offlineHTML(d, s) {
@@ -226,58 +225,52 @@
       '<button class="btn" data-a="reload">' + ic('refresh') + 'Retry</button></div></div>';
   }
 
-  var STATUS = { ready: 'Ready', session_active: 'Session active', limit_used: 'Limit reached' };
+  var STATUS = { can_send: 'Can send', cant_send: "Can't send", unknown: 'Not checked' };
   var JOB_STATE = { queued: 'Waiting in line', launching: 'Opening Chrome on the laptop', running: 'Working', captcha: 'Needs you: finish the verification in Chrome' };
 
   function name(s, dir) { var p = s.profiles.find(function (x) { return x.dir === dir; }); return p ? p.name : dir; }
   function activeJobs(s) { return s.jobs.filter(function (j) { return j.status !== 'done' && j.status !== 'failed'; }); }
-  function jobTitle(s, j) { return (j.type === 'usage' ? 'Reading usage' : 'Sending message') + ' · ' + name(s, j.profile); }
+  function jobTitle(s, j) { return (j.type === 'check' ? 'Checking' : 'Sending message') + ' · ' + name(s, j.profile); }
   function jobLine(j) { return j.status === 'running' && j.detail ? cap(j.detail) : JOB_STATE[j.status] || j.status; }
 
   function tasksHTML(s, active) {
     if (!active.length) return '';
     var rows = active.map(function (j) {
-      return '<div class="task"><div class="grow"><div class="title">' + esc(jobTitle(s, j)) + '</div><div class="sub">' + esc(jobLine(j)) + '</div></div>' +
+      return '<div class="task"><div class="grow"><div class="title ellipsis">' + esc(jobTitle(s, j)) + '</div><div class="sub">' + esc(jobLine(j)) + '</div></div>' +
         '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '" aria-label="Stop this task">' + ic('stop') + 'Stop</button></div>';
     }).join('');
     return '<div class="card tasks"><div class="tasks-head"><span class="spin"></span><b class="grow">In progress</b>' +
       (active.length > 1 ? '<button class="btn small danger" data-a="stop-all">Stop all</button>' : '') + '</div>' + rows + '</div>';
   }
 
-  function meter(label, o) {
-    if (!o) return '';
-    var pct = o.percentUsed;
-    var cls = pct >= 90 ? 'bad' : pct >= 70 ? 'warn' : '';
-    return '<div class="meter"><div class="meter-top"><span>' + label + '</span><b>' + (pct != null ? pct + '% used' : '–') + '</b></div><div class="track"><i class="' + cls + '" style="width:' + (pct || 0) + '%"></i></div>' +
-      (o.resets ? '<div class="sub" style="margin-top:4px">Resets ' + esc(o.resets) + '</div>' : '') + '</div>';
-  }
-  function usageHTML(u, tz) {
-    if (!u) return '';
-    var h = meter('Session', u.session) + meter('Weekly', u.weekly);
-    if (!h) h = '<div class="sub" style="margin-top:12px">' + (u.source === 'send' ? 'Claude reported the limit was reached.' : 'Usage page read, numbers not recognised.') + '</div>';
-    return h + '<div class="sub" style="margin-top:6px">Usage read ' + clock(u.at, tz, true) + '</div>';
-  }
-
   function accountsHTML(s) {
     var tz = s.tz, now = s.now;
     var active = activeJobs(s);
+    var n = { can_send: 0, cant_send: 0, unknown: 0 };
+    s.profiles.forEach(function (p) { n[p.status]++; });
     var out = tasksHTML(s, active);
-    out += '<div class="quick"><button class="btn primary" data-a="send" data-p="*">' + ic('send') + 'Send to all</button><button class="btn tonal" data-a="usage" data-p="*">' + ic('usage') + 'Check usage</button></div>';
-    out += '<div class="section-title">Accounts <span>' + s.profiles.length + '</span></div>';
+    out += '<div class="card"><div class="line"><div class="grow"><div class="title">' + s.profiles.length + ' account' + (s.profiles.length === 1 ? '' : 's') + '</div>' +
+      '<div class="summary"><span class="pill can_send">' + n.can_send + ' can send</span><span class="pill cant_send">' + n.cant_send + " can't</span><span class=\"pill\">" + n.unknown + ' not checked</span></div></div></div>' +
+      '<div class="actions"><button class="btn tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button><button class="btn primary" data-a="send" data-p="*">' + ic('send') + 'Send to all</button></div>' +
+      '<div class="note" style="margin:8px 0 0">Checking sends “' + esc(s.settings.defaultMessage) + '” and sees whether Claude lets it through.</div></div>';
     if (!s.profiles.length) out += '<div class="card empty">No Chrome profiles found on this laptop.</div>';
     s.profiles.forEach(function (p) {
       var mine = active.filter(function (j) { return j.profile === p.dir; });
-      var lr = p.lastResult && !p.lastResult.ok
-        ? '<div class="sub" style="color:' + (p.lastResult.cancelled ? 'var(--muted)' : 'var(--bad)') + '">Last ' + esc(p.lastResult.type) + (p.lastResult.cancelled ? ' was stopped' : ' failed: ' + esc(p.lastResult.detail)) + '</div>' : '';
-      var facts = '<div class="facts"><div class="sub">Last sent: ' + (p.lastSentAt ? clock(p.lastSentAt, tz, true) + ' (' + rel(p.lastSentAt, now) + ')' : 'never from AutoClaude') + '</div>' +
-        (p.sessionEstimatedEndAt ? '<div class="sub">Session ends about ' + clock(p.sessionEstimatedEndAt, tz, true) + ' (' + rel(p.sessionEstimatedEndAt, now) + ')</div>' : '') + lr + '</div>';
+      var lines = [];
+      if (p.status === 'can_send') lines.push('<div><b>Last check passed</b> · ' + rel(p.checkedAt, now) + '</div>');
+      else if (p.status === 'cant_send') lines.push('<div class="badtxt"><b>Claude blocked the message</b> · ' + rel(p.checkedAt, now) + '</div>' +
+        (p.resetText ? '<div>Resets ' + esc(p.resetText) + (p.resetAt ? ' (' + clock(p.resetAt, tz, true) + ')' : '') + '</div>' : '<div>Check again in a few hours.</div>'));
+      else lines.push('<div>Not checked yet. Tap Check to test.</div>');
+      if (p.lastSentAt) lines.push('<div>Last message ' + clock(p.lastSentAt, tz, true) + ' (' + rel(p.lastSentAt, now) + ')' + (p.nextAutoAllowedAt ? ' · next auto-send after ' + clock(p.nextAutoAllowedAt, tz, true) : '') + '</div>');
+      var lr = p.lastResult;
+      if (lr && !lr.ok && lr.detail !== 'limit-reached') lines.push('<div class="' + (lr.cancelled ? '' : 'badtxt') + '">' + (lr.cancelled ? 'Last attempt was stopped' : 'Last attempt failed: ' + esc(lr.detail)) + '</div>');
       var btns = mine.length
-        ? '<div class="actions">' + mine.map(function (j) { return '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '">' + ic('stop') + 'Stop ' + (j.type === 'usage' ? 'usage check' : 'sending') + '</button>'; }).join('') + '</div>'
-        : '<div class="actions"><button class="btn primary" data-a="send" data-p="' + esc(p.dir) + '">' + ic('send') + 'Send now</button><button class="btn" data-a="usage" data-p="' + esc(p.dir) + '">' + ic('usage') + 'Check usage</button></div>';
-      out += '<div class="card"><div class="line"><div class="avatar" style="--h:' + hue(p.dir) + '">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</div>' +
+        ? '<div class="actions">' + mine.map(function (j) { return '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '">' + ic('stop') + 'Stop ' + (j.type === 'check' ? 'check' : 'sending') + '</button>'; }).join('') + '</div>'
+        : '<div class="actions"><button class="btn" data-a="check" data-p="' + esc(p.dir) + '">' + ic('refresh') + 'Check</button><button class="btn primary" data-a="send" data-p="' + esc(p.dir) + '">' + ic('send') + 'Send message</button></div>';
+      out += '<div class="card acct"><div class="line"><div class="avatar" style="--h:' + hue(p.dir) + '">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</div>' +
         '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
         '<span class="pill ' + (p.busy ? 'busy' : p.status) + '">' + (p.busy ? 'Working' : STATUS[p.status]) + '</span></div>' +
-        usageHTML(p.usage, tz) + facts + btns + '</div>';
+        '<div class="state">' + lines.join('') + '</div>' + btns + '</div>';
     });
     return out + '<div class="note">Times are in the laptop’s time zone (' + esc(tz) + ').</div>';
   }
@@ -301,9 +294,9 @@
       return '<div class="card"><div class="line"><div class="grow"><div class="timebig mono">' + esc(x.time) + '</div><div class="sub">' + esc(who) + '</div></div>' +
         '<label class="switch"><input type="checkbox" data-a="sched-toggle" data-s="' + x.id + '"' + (x.enabled ? ' checked' : '') + ' aria-label="Enabled"><span></span></label></div>' +
         '<div class="sub" style="margin-top:6px">Message: ' + esc(x.message) + '</div>' +
-        '<div class="actions"><button class="btn small" data-a="sched-edit" data-s="' + x.id + '">' + ic('edit') + 'Edit</button><button class="btn small danger" data-a="sched-del" data-s="' + x.id + '">' + ic('trash') + 'Delete</button></div></div>';
+        '<div class="actions end"><button class="btn small" data-a="sched-edit" data-s="' + x.id + '">' + ic('edit') + 'Edit</button><button class="btn small danger" data-a="sched-del" data-s="' + x.id + '">' + ic('trash') + 'Delete</button></div></div>';
     }).join('');
-    return strip + '<div class="section-title">Send times <span>' + s.schedules.length + '</span></div>' +
+    return strip + '<div class="section-title">Send times <span>' + s.schedules.length + '</span><button class="btn small primary" data-a="sched-new">' + ic('plus') + 'Add</button></div>' +
       (rows || '<div class="card empty">No send times yet.<br>Each one repeats daily and resets at 00:00. After a send, the next one for that account must be at least 5 hours later.</div>');
   }
 
@@ -337,8 +330,12 @@
     };
     var inp = function (k, label, type, ph) { return '<label class="f">' + label + '</label><input type="' + (type || 'text') + '" id="st-' + k + '" value="' + esc(st[k]) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '>'; };
     return '<div class="section-title">Laptop</div><div class="card">' + inp('name', 'Device name') + inp('tz', 'Time zone (where the laptop is)') + '</div>' +
-      '<div class="section-title">Claude</div><div class="card">' + inp('model', 'Model to select') + inp('effort', 'Effort to select') + inp('defaultMessage', 'Default message') +
-      '<div style="margin-top:10px">' + chk('requireEffort', 'Require the effort level', '<div class="sub">Do not send unless it was selected</div>') + chk('closeWindow', 'Close Chrome after sending') + '</div></div>' +
+      '<div class="section-title">Message</div><div class="card">' + inp('defaultMessage', 'Default message (also used by Check)') +
+      '<div style="margin-top:10px">' + chk('closeWindow', 'Close Chrome after sending') + '</div></div>' +
+      '<div class="section-title">Model (paid plans only)</div><div class="card">' +
+      chk('selectModel', 'Choose a model before sending', '<div class="sub">Leave off on the free plan. Claude then sends with whatever model is selected.</div>') +
+      inp('model', 'Model to select') + inp('effort', 'Effort to select') +
+      '<div style="margin-top:10px">' + chk('requireEffort', 'Require the effort level', '<div class="sub">Do not send unless it was selected</div>') + '</div></div>' +
       '<div class="section-title">Power</div><div class="card">' +
       chk('wakeForSchedule', 'Wake the Mac for scheduled sends', wakeStatus(s)) + chk('keepAwake', 'Keep the Mac awake while the agent runs', '<div class="sub">macOS only</div>') + '</div>' +
       '<div class="section-title">Connection</div><div class="card">' + inp('publicUrl', 'Remote address (Tailscale URL, optional)', 'url', 'http://100.x.y.z:7788') +
@@ -439,7 +436,7 @@
   async function saveSettings() {
     var g = function (k) { return document.getElementById('st-' + k); };
     var body = { name: g('name').value, tz: g('tz').value, model: g('model').value, effort: g('effort').value, defaultMessage: g('defaultMessage').value, publicUrl: g('publicUrl').value,
-      requireEffort: g('requireEffort').checked, closeWindow: g('closeWindow').checked, keepAwake: g('keepAwake').checked, wakeForSchedule: g('wakeForSchedule').checked };
+      selectModel: g('selectModel').checked, requireEffort: g('requireEffort').checked, closeWindow: g('closeWindow').checked, keepAwake: g('keepAwake').checked, wakeForSchedule: g('wakeForSchedule').checked };
     try { cache[view.id] = await api(dev(view.id), '/api/settings', 'PUT', body); dev(view.id).name = body.name; save(); toast('Saved'); render(); }
     catch (e) { document.getElementById('st-err').textContent = e.message; }
   }
@@ -463,10 +460,10 @@
       else if (a === 'reload') { toast('Refreshing'); if (d) online[d.id] = undefined; refresh(); }
       else if (a === 'tab') { view.tab = el.dataset.t; render(); window.scrollTo(0, 0); }
       else if (a === 'send') sendSheet(el.dataset.p);
-      else if (a === 'usage') {
+      else if (a === 'check') {
         var p = el.dataset.p;
-        await api(d, '/api/usage', 'POST', { profiles: p === '*' ? 'all' : [p] });
-        toast('Reading usage in Chrome on your laptop'); refresh(); schedulePoll();
+        await api(d, '/api/check', 'POST', { profiles: p === '*' ? 'all' : [p] });
+        toast('Checking in Chrome on your laptop'); refresh(); schedulePoll();
       }
       else if (a === 'stop') await stopJob(d, el.dataset.j);
       else if (a === 'stop-all') { cache[d.id] = await api(d, '/api/stop', 'POST'); toast('Stopped everything'); render(); }
