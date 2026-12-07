@@ -8,8 +8,9 @@ const chrome = require('./chrome');
 const { Jobs } = require('./jobs');
 const { Scheduler, validate, COOLDOWN } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
+const power = require('./power');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function start(opts = {}) {
@@ -18,14 +19,17 @@ function start(opts = {}) {
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
         jobs.claim(job.id);
-        if (job.type === 'usage') {
-          jobs.report(job.id, { status: 'done', data: { text: 'Plan usage limits Current session Resets in 2 hr 10 min 37% used Weekly limits Resets Thu 9:00 AM 12% used' } });
-        } else {
-          jobs.report(job.id, { status: 'done', detail: 'simulated' });
-        }
+        if (/limit/.test(job.message)) jobs.report(job.id, { status: 'failed', detail: 'limit-reached', data: { text: "You've hit your limit. Your limit will reset at 3:00 PM." } });
+        else jobs.report(job.id, { status: 'done', detail: 'simulated' });
       }, 30)
     : null;
-  const jobs = new Jobs({ store, launch: chrome.launch, sim });
+  const launch = (profile, url) => {
+    power.holdAwake(300);
+    power.wakeDisplay();
+    chrome.launch(profile, url);
+  };
+  const jobs = new Jobs({ store, launch, sim });
+  const waker = new power.Waker({ store });
   const scheduler = new Scheduler({ store, jobs, listProfiles: chrome.listProfiles });
 
   const nameOf = (dir) => {
@@ -68,16 +72,22 @@ function start(opts = {}) {
 
   function profileView(p, now) {
     const ls = d.lastSent[p.dir] || 0;
-    const us = d.usage[p.dir] || null;
+    const av = d.avail[p.dir] || null;
     const sessionActive = ls && now < ls + COOLDOWN;
-    const limit = !!(us && us.limitReached && now - us.at < COOLDOWN);
+    let status = 'unknown';
+    if (av && av.canSend) status = 'can_send';
+    else if (av && av.canSend === false) {
+      const until = av.resetAt || av.at + COOLDOWN;
+      status = now < until ? 'cant_send' : 'unknown';
+    }
     return {
       dir: p.dir, name: p.name, email: p.email,
-      status: limit ? 'limit_used' : sessionActive ? 'session_active' : 'ready',
+      status,
+      checkedAt: av ? av.at : null,
+      resetText: status === 'cant_send' && av ? av.resetText || '' : '',
+      resetAt: status === 'cant_send' && av ? av.resetAt || null : null,
       lastSentAt: ls || null,
-      sessionEstimatedEndAt: sessionActive ? ls + COOLDOWN : null,
       nextAutoAllowedAt: sessionActive ? ls + COOLDOWN : null,
-      usage: us,
       lastResult: d.lastResult[p.dir] || null,
       busy: jobs.recent.some((j) => j.profile === p.dir && !j.finished)
     };
@@ -86,7 +96,8 @@ function start(opts = {}) {
   function buildState() {
     const now = Date.now();
     return {
-      info: { id: d.deviceId, name: d.settings.name, platform: process.platform, version: VERSION },
+      info: { id: d.deviceId, name: d.settings.name, platform: process.platform, version: VERSION, macs: power.macs() },
+      power: waker.view(),
       now, tz: d.settings.tz,
       settings: d.settings,
       profiles: chrome.listProfiles().map((p) => profileView(p, now)),
@@ -122,7 +133,8 @@ function start(opts = {}) {
         if (k in b) { if (typeof b[k] !== 'string' || !b[k].trim() || b[k].length > 40 || /["\\]/.test(b[k])) return send(res, 400, { error: 'Invalid ' + k }); s[k] = b[k].trim(); }
       }
       if ('defaultMessage' in b) { const mm = cleanMessage(b.defaultMessage); if (!mm) return send(res, 400, { error: 'Invalid default message' }); s.defaultMessage = mm; }
-      for (const k of ['requireEffort', 'closeWindow', 'keepAwake']) if (k in b) s[k] = !!b[k];
+      for (const k of ['selectModel', 'requireEffort', 'closeWindow', 'keepAwake', 'wakeForSchedule']) if (k in b) s[k] = !!b[k];
+      waker.force();
       if ('graceMinutes' in b) { const g = Number(b.graceMinutes); if (!(g >= 0 && g <= 720)) return send(res, 400, { error: 'Invalid grace' }); s.graceMinutes = g; }
       if ('publicUrl' in b) { if (typeof b.publicUrl !== 'string' || (b.publicUrl && !/^https?:\/\//.test(b.publicUrl))) return send(res, 400, { error: 'Invalid URL' }); s.publicUrl = b.publicUrl.trim(); }
       store.save();
@@ -143,6 +155,7 @@ function start(opts = {}) {
       scheduler.markPast(sc);
       store.log(`Schedule added: ${sc.time}`);
       store.save();
+      waker.force();
       return send(res, 200, buildState());
     }
 
@@ -154,6 +167,7 @@ function start(opts = {}) {
         d.schedules.splice(i, 1);
         d.queue = d.queue.filter((q) => q.schedId !== sm[1]);
         store.save();
+        waker.force();
         return send(res, 200, buildState());
       }
       if (m === 'PUT') {
@@ -170,6 +184,7 @@ function start(opts = {}) {
         d.schedules[i] = sc;
         if ('time' in b || ('enabled' in b && sc.enabled)) scheduler.markPast(sc);
         store.save();
+        waker.force();
         return send(res, 200, buildState());
       }
     }
@@ -184,12 +199,24 @@ function start(opts = {}) {
       return send(res, 200, { jobs: ids });
     }
 
-    if (path === '/api/usage' && m === 'POST') {
+    if ((path === '/api/check' || path === '/api/usage') && m === 'POST') {
       const b = await readBody(req);
       const targets = resolveTargets(b.profiles || (b.profile ? [b.profile] : null));
       if (!targets) return send(res, 400, { error: 'Unknown account' });
-      const ids = targets.map((p) => jobs.submit({ type: 'usage', profile: p, source: 'manual' }).id);
+      const ids = targets.map((p) => jobs.submit({ type: 'check', profile: p, source: 'manual' }).id);
       return send(res, 200, { jobs: ids });
+    }
+
+    const jm = path.match(/^\/api\/jobs\/([a-f0-9]+)\/stop$/);
+    if (jm && m === 'POST') {
+      if (!jobs.cancel(jm[1])) return send(res, 404, { error: 'That task already finished' });
+      return send(res, 200, buildState());
+    }
+    if (path === '/api/stop' && m === 'POST') {
+      const n = jobs.cancelAll();
+      d.queue = [];
+      store.save();
+      return send(res, 200, Object.assign(buildState(), { stopped: n }));
     }
 
     return send(res, 404, { error: 'Not found' });
@@ -219,12 +246,15 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
       if (path.startsWith('/ext/')) {
         if (!isLoopback(req)) return send(res, 403, { error: 'forbidden' });
         if (path === '/ext/job' && req.method === 'GET') {
-          const job = jobs.claim(url.searchParams.get('id') || '');
+          const id = url.searchParams.get('id') || '';
+          if (jobs.isCancelled(id)) return send(res, 410, { error: 'cancelled' });
+          const job = jobs.claim(id);
           return job ? send(res, 200, job) : send(res, 404, { error: 'No such job' });
         }
         if (path === '/ext/report' && req.method === 'POST') {
           const b = await readBody(req);
-          return send(res, jobs.report(String(b.id || ''), b) ? 200 : 404, { ok: true });
+          const r = jobs.report(String(b.id || ''), b);
+          return send(res, 200, { ok: !!r.ok, cancelled: !!r.cancelled });
         }
         return send(res, 404, { error: 'Not found' });
       }
@@ -250,10 +280,15 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
     try { spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore', detached: true }).unref(); } catch (e) {}
   }
 
-  const timer = setInterval(() => { try { scheduler.tick(); } catch (e) { store.log('scheduler error: ' + e.message); } }, 20e3);
-  setTimeout(() => { try { scheduler.tick(); } catch (e) {} }, 1500);
+  const tick = () => {
+    try { scheduler.tick(); power.holdIfDue(d, Date.now()); waker.sync(Date.now()).catch(() => {}); }
+    catch (e) { store.log('scheduler error: ' + e.message); }
+  };
+  const timer = setInterval(tick, 20e3);
+  setTimeout(tick, 1500);
+  if (!process.env.AUTOCLAUDE_SIM) power.advertise(d.settings.port, d.deviceId);
 
-  return { server, jobs, scheduler, timer, data: d, close: () => { clearInterval(timer); server.close(); } };
+  return { server, jobs, scheduler, waker, timer, data: d, close: () => { clearInterval(timer); server.close(); } };
 }
 
 module.exports = { start };
