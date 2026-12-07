@@ -29,7 +29,7 @@ function help() {
   autoclaude status              Show agent status, accounts and schedules
   autoclaude profiles            List detected Chrome profiles
   autoclaude send <dir|all> [m]  Send a message now (dir is e.g. Default or "Profile 1")
-  autoclaude usage <dir|all>     Read plan usage from claude.ai
+  autoclaude check <dir|all>     Test whether each account can still send a message
   autoclaude stop                Stop every task that is queued or running
   autoclaude wake                Show the scheduled wake-ups (macOS)
   autoclaude wake-setup          One-time: allow AutoClaude to schedule Mac wake-ups (asks for your password)
@@ -82,10 +82,10 @@ function help() {
       console.log('Queued ' + r.jobs.length + ' send job(s). Check: autoclaude status');
       break;
     }
-    case 'usage': {
+    case 'check': {
       if (!args[0]) return help();
-      const r = await local('/api/usage', 'POST', { profiles: args[0] === 'all' ? 'all' : [args[0]] });
-      console.log('Queued ' + r.jobs.length + ' usage check(s).');
+      const r = await local('/api/check', 'POST', { profiles: args[0] === 'all' ? 'all' : [args[0]] });
+      console.log('Queued ' + r.jobs.length + ' check(s). Each one sends the default message.');
       break;
     }
     case 'stop': {
