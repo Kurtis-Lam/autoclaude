@@ -1,7 +1,7 @@
 'use strict';
 const T = require('./timeutil');
 
-const LIMIT_RE = /(you(?:'|\u2019)ve (?:hit|reached) (?:your|the|a)[^.]{0,30}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+const LIMIT_RE = /(upgrade to keep chatting|you(?:\u2019|'|\s)?(?:ve|have)?\s*(?:hit|reached) (?:your|the|a)[^.]{0,40}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
 
 function limitSnippet(text) {
   const t = String(text || '').replace(/\s+/g, ' ');
@@ -13,7 +13,7 @@ function limitSnippet(text) {
 function parseReset(text, now, tz) {
   const t = String(text || '').replace(/\s+/g, ' ');
   const out = { resetText: '', resetAt: null };
-  const rel = t.match(/(?:in|after)\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:and\s+)?(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
+  const rel = t.match(/\b(?:in|after)\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:and\s+)?(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
   if (rel && (rel[1] || rel[2])) {
     const ms = ((+rel[1] || 0) * 60 + (+rel[2] || 0)) * 60e3;
     out.resetAt = now + ms;
