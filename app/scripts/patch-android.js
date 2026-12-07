@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
+const icons = require('./make-icons');
 
 const runtimeSrc = path.join(root, 'node_modules', '@capacitor', 'core', 'dist', 'capacitor.js');
 if (!fs.existsSync(runtimeSrc)) { console.error('Run "npm install" first (@capacitor/core is missing)'); process.exit(1); }
@@ -19,6 +20,52 @@ for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK
 }
 fs.writeFileSync(manifest, x);
 console.log('AndroidManifest patched');
+
+const res = path.join(root, 'android', 'app', 'src', 'main', 'res');
+const BRAND = '#D97757';
+const rm = (f) => { try { fs.rmSync(f, { force: true }); } catch (e) {} };
+const write = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
+
+icons.writeAndroid(res);
+rm(path.join(res, 'drawable', 'ic_launcher_background.xml'));
+rm(path.join(res, 'drawable-v24', 'ic_launcher_foreground.xml'));
+write(path.join(res, 'values', 'ic_launcher_background.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">${BRAND}</color>
+</resources>
+`);
+const adaptive = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+`;
+write(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher.xml'), adaptive);
+write(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher_round.xml'), adaptive);
+
+for (const d of fs.readdirSync(res)) if (/^drawable/.test(d)) { rm(path.join(res, d, 'splash.png')); rm(path.join(res, d, 'splash.xml')); }
+write(path.join(res, 'drawable', 'splash.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="${BRAND}"/>
+        </shape>
+    </item>
+    <item android:gravity="center" android:width="170dp" android:height="170dp">
+        <bitmap android:src="@mipmap/ic_launcher_foreground" android:gravity="fill"/>
+    </item>
+</layer-list>
+`);
+const stylesFile = path.join(res, 'values', 'styles.xml');
+if (fs.existsSync(stylesFile)) {
+  let st = fs.readFileSync(stylesFile, 'utf8');
+  if (st.includes('parent="Theme.SplashScreen"') && !st.includes('windowSplashScreenBackground')) {
+    st = st.replace(/(<style name="AppTheme\.NoActionBarLaunch"[^>]*>)/, '$1\n        <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>\n        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>');
+    fs.writeFileSync(stylesFile, st);
+  }
+}
+console.log('Icons and splash written');
 
 const appId = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8')).appId;
 const javaDir = path.join(root, 'android', 'app', 'src', 'main', 'java', ...appId.split('.'));
