@@ -5,6 +5,8 @@ const { parseReset } = require('./limit');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RUN_TIMEOUT = 120e3;
 const CAPTCHA_TIMEOUT = 15 * 60e3;
+const MODEL = 'Haiku 5.5';
+const EFFORT = 'Low';
 
 class Jobs {
   constructor({ store, launch, sim }) {
@@ -17,17 +19,16 @@ class Jobs {
   }
 
   submit(o) {
-    const s = this.store.data.settings;
     const job = {
       id: crypto.randomBytes(12).toString('hex'),
       type: o.type === 'check' ? 'check' : 'send',
       profile: o.profile,
-      message: o.message || s.defaultMessage,
-      selectModel: !!s.selectModel,
-      model: s.model,
-      effort: s.effort,
-      requireEffort: s.requireEffort,
-      closeWindow: s.closeWindow,
+      message: o.message || 'hi',
+      selectModel: true,
+      model: MODEL,
+      effort: EFFORT,
+      requireEffort: true,
+      closeWindow: false,
       source: o.source || 'manual',
       status: 'queued',
       detail: '',
@@ -44,10 +45,6 @@ class Jobs {
     return job;
   }
 
-  pendingSend(profile) {
-    return this.recent.some((j) => j.profile === profile && !j.finished);
-  }
-
   async exec(job) {
     if (job.finished) return;
     const port = this.store.data.settings.port;
@@ -62,7 +59,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim && !job.cancelled) await sleep(3000);
+    if (!this.sim) await sleep(3000);
   }
 
   arm(job, ms) {
@@ -73,25 +70,6 @@ class Jobs {
         : 'Timed out while ' + job.status;
       this.finish(job, false, hint);
     }, ms);
-  }
-
-  isCancelled(id) {
-    const j = this.map.get(id);
-    return !!(j && j.cancelled);
-  }
-
-  cancel(id, reason) {
-    const j = this.map.get(id);
-    if (!j || j.finished) return false;
-    j.cancelled = true;
-    this.finish(j, false, reason || 'Stopped from the app');
-    return true;
-  }
-
-  cancelAll() {
-    let n = 0;
-    for (const j of this.recent.slice()) if (!j.finished && this.cancel(j.id)) n++;
-    return n;
   }
 
   claim(id) {
@@ -108,19 +86,8 @@ class Jobs {
 
   report(id, r) {
     const j = this.map.get(id);
-    if (!j) return { ok: false, cancelled: false };
+    if (!j || j.finished) return { ok: false, cancelled: false };
     const status = r.status;
-    if (j.finished) {
-      if (j.cancelled && status === 'done') {
-        const d = this.store.data;
-        d.lastSent[j.profile] = Date.now();
-        d.avail[j.profile] = { canSend: true, at: Date.now() };
-        d.lastResult[j.profile] = { at: Date.now(), ok: true, type: 'send', detail: 'sent before the stop arrived', source: j.source };
-        this.store.log(`[${j.profile}] send went through before the stop arrived`);
-        this.store.save();
-      }
-      return { ok: false, cancelled: !!j.cancelled };
-    }
     if (status === 'heartbeat') return { ok: true, cancelled: false };
     if (status === 'progress' || status === 'running') {
       j.status = 'running';
@@ -147,7 +114,9 @@ class Jobs {
     job.finishedAt = now;
     job.status = ok ? 'done' : 'failed';
     job.detail = String(detail || '').slice(0, 300);
-    d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source, cancelled: !!job.cancelled };
+    d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source };
+    d.conn = d.conn || {};
+    d.conn[job.profile] = { ok: ok || job.detail === 'limit-reached', at: now, detail: job.detail };
     if (ok) {
       if (job.type === 'send') d.lastSent[job.profile] = now;
       d.avail[job.profile] = { canSend: true, at: now };
@@ -155,7 +124,7 @@ class Jobs {
       const r = parseReset(data && data.text, now, d.settings.tz);
       d.avail[job.profile] = { canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt };
     }
-    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
+    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     this.store.save();
     job.resolve();
   }
@@ -163,7 +132,7 @@ class Jobs {
   view(j) {
     return {
       id: j.id, type: j.type, profile: j.profile, source: j.source, status: j.status,
-      detail: j.detail, cancelled: !!j.cancelled, createdAt: j.createdAt, finishedAt: j.finishedAt || null
+      detail: j.detail, createdAt: j.createdAt, finishedAt: j.finishedAt || null
     };
   }
 }
