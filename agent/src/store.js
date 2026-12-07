@@ -19,6 +19,7 @@ function defaults() {
     settings: {
       name: os.hostname(),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      selectModel: false,
       model: 'Haiku',
       effort: 'Low',
       requireEffort: true,
@@ -33,7 +34,7 @@ function defaults() {
     },
     schedules: [],
     lastSent: {},
-    usage: {},
+    avail: {},
     lastResult: {},
     fired: {},
     wakeEvents: [],
