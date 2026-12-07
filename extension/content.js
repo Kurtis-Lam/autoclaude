@@ -64,7 +64,7 @@
   const bodyText = () => (document.body ? document.body.innerText : '');
   const MENU = '[role=menuitem],[role=option],[role=menuitemradio],[data-radix-collection-item]';
 
-  const LIMIT_RE = /(you(?:'|\u2019)ve (?:hit|reached) (?:your|the|a)[^.]{0,30}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+  const LIMIT_RE = /(upgrade to keep chatting|you(?:\u2019|'|\s)?(?:ve|have)?\s*(?:hit|reached) (?:your|the|a)[^.]{0,40}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
   const limitText = () => {
     const t = bodyText().replace(/\s+/g, ' ');
     const x = t.match(LIMIT_RE);
@@ -154,8 +154,10 @@
 
   async function runSend(job) {
     await report('progress', 'waiting for chat box');
-    const c = await waitFor(() => { if (loggedOut()) return 'out'; const e = composer(); return e || null; }, job.pageTimeout || 60);
+    let early = null;
+    const c = await waitFor(() => { if (loggedOut()) return 'out'; early = limitText(); if (early) return 'limit'; return composer(); }, job.pageTimeout || 60);
     if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
+    if (c === 'limit') return finish(false, 'limit-reached', { text: early });
     if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
     await sleep(1500);
     const pre = limitText();
@@ -198,6 +200,29 @@
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
   }
 
+  async function runCheck(job) {
+    await report('progress', 'opening Claude');
+    let early = null;
+    const c = await waitFor(() => { if (loggedOut()) return 'out'; early = limitText(); if (early) return 'limit'; return composer(); }, job.pageTimeout || 60);
+    if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
+    if (c === 'limit') { await finish(false, 'limit-reached', { text: early }); return closeAfter(); }
+    if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
+    await report('progress', 'looking for the limit popup');
+    let hit = null;
+    for (let i = 0; i < 20 && !hit; i++) {
+      hit = limitText();
+      if (!hit) await sleep(250);
+    }
+    if (hit) await finish(false, 'limit-reached', { text: hit });
+    else await finish(true, 'can-send');
+    await closeAfter();
+  }
+
+  async function closeAfter() {
+    await sleep(1200);
+    ask({ t: 'close', windowToo: true });
+  }
+
   const abandon = async () => {
     clearInterval(beat);
     try { sessionStorage.removeItem(KEY); } catch (e) {}
@@ -213,7 +238,8 @@
       ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
     }, 2000);
     try {
-      await runSend(job);
+      if (job.type === 'check') await runCheck(job);
+      else await runSend(job);
     } catch (e) {
       if (e instanceof Stopped) return abandon();
       await finish(false, 'Script error: ' + e.message);
