@@ -193,12 +193,13 @@
       '<button class="iconbtn" data-a="options" aria-label="Laptop options">' + ic('sliders') + '</button>' +
       '<button class="iconbtn" data-a="reload" aria-label="Refresh">' + ic('refresh') + '</button></div>';
     var body = '';
-    if (offlineErr[d.id] || on === false) body += '<div class="card bad"><div class="title">Cannot reach this laptop</div><div class="sub">It must be awake and on the same Wi-Fi, or reachable through Tailscale.</div></div>';
+    if (offlineErr[d.id] || on === false) body += '<div class="card bad"><div class="title">' + (offlineErr[d.id] === OUTDATED ? 'Update needed' : 'Cannot reach this laptop') + '</div><div class="sub">' + (offlineErr[d.id] === OUTDATED ? OUTDATED : 'It must be awake and on the same Wi-Fi, or reachable through Tailscale.') + '</div></div>';
     if (s) body += accountsHTML(d, s) + scheduleHTML(s);
     else if (on !== false) body += '<div class="skel"></div><div class="skel"></div>';
     return head + '<div class="content nonav">' + body + '</div>';
   }
 
+  var OUTDATED = 'The laptop agent and this app are different versions. Run the installer again on the laptop.';
   var CONN = { connected: ['on', 'Connected'], disconnected: ['off', 'Disconnected'], idle: ['', 'Idle'] };
 
   function name(s, dir) { var p = s.profiles.find(function (x) { return x.dir === dir; }); return p ? p.name : dir; }
@@ -259,6 +260,7 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
+      if (!/^2\./.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       online[d.id] = true; delete offlineErr[d.id];
