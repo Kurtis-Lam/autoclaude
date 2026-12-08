@@ -119,6 +119,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await call('/api/schedules', 'POST', { time: '10:00', profiles: ['Default'], model: 'sonnet', effort: 'high' });
   assert.strictEqual(r.body.schedules.pop().model, 'Sonnet');
 
+  r = await call('/api/profiles');
+  assert.strictEqual(r.body.chosen, false);
+  assert.deepStrictEqual(r.body.profiles.map((p) => p.included), [true, true]);
+  assert.strictEqual((await call('/api/profiles', 'PUT', { profiles: [] })).code, 400);
+  r = await call('/api/profiles', 'PUT', { profiles: ['Profile 1'] });
+  assert.deepStrictEqual(r.body.profiles.map((p) => p.dir), ['Profile 1']);
+  r = await call('/api/profiles');
+  assert.strictEqual(r.body.chosen, true);
+  assert.deepStrictEqual(r.body.profiles.map((p) => p.included), [true, false]);
+  assert.strictEqual((await call('/api/schedules', 'POST', { time: '11:00', profiles: ['Default'] })).code, 400);
+  r = await call('/api/profiles', 'PUT', { profiles: 'all' });
+  assert.strictEqual(r.body.profiles.length, 2);
+
   app.close();
   console.log('selftest OK');
   process.exit(0);
