@@ -44,7 +44,7 @@ Double-click `installers\install-windows.bat` (or run it from a terminal). If Wi
 - Adds the `autoclaude` command.
 - Prints this laptop's **ID** (like `AC-7K2M-Q9XD`), a **QR code**, and the extension folder path.
 
-Show the QR again any time with `autoclaude qr`, or open the big version with `autoclaude open`.
+Show the QR again any time with `autoclaude qr`. It opens the QR as an image (use `autoclaude qr --terminal` to print it in the terminal instead), or open the page version with `autoclaude open`.
 
 ### Load the helper extension in every Chrome profile (one time each)
 
@@ -140,7 +140,7 @@ Scheduled sends need the Mac **on and logged in** with Chrome installed. A sleep
 
 ```
 autoclaude id                  show ID and addresses
-autoclaude qr                  show pairing QR in the terminal
+autoclaude qr                  open the pairing QR as an image (--terminal to print it)
 autoclaude open                open the QR page in your browser
 autoclaude profiles            list detected Chrome profiles
 autoclaude status              agent state, accounts, schedules
