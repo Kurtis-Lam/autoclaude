@@ -20,11 +20,29 @@ async function local(path, method, body) {
   return j;
 }
 
+function openTarget(t) {
+  const { spawn } = require('child_process');
+  const c = process.platform === 'darwin' ? ['open', [t]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', t]] : ['xdg-open', [t]];
+  try {
+    const p = spawn(c[0], c[1], { stdio: 'ignore', detached: true });
+    p.on('error', () => {});
+    p.unref();
+  } catch (e) {}
+}
+
+function spawn_detached(cmd, a) {
+  try {
+    const p = require('child_process').spawn(cmd, a, { stdio: 'ignore', detached: true });
+    p.on('error', () => {});
+    p.unref();
+  } catch (e) {}
+}
+
 function help() {
   console.log(`AutoClaude
   autoclaude run                 Run the agent in the foreground (the installer runs this for you)
   autoclaude id                  Show this computer's ID and pairing addresses
-  autoclaude qr                  Show the pairing QR code in the terminal
+  autoclaude qr [--terminal]     Open the pairing QR code as an image (--terminal prints it here instead)
   autoclaude open                Open the pairing page in your browser
   autoclaude status              Show agent status, accounts and schedules
   autoclaude profiles            List detected Chrome profiles
@@ -48,18 +66,31 @@ function help() {
     case 'qr': {
       const d = store.load();
       const code = pairingCode(d);
-      console.log(`\nDevice ID: ${d.deviceId}   (${d.settings.name})\n`);
-      try { console.log(await require('qrcode').toString(code, { type: 'terminal', small: true })); }
-      catch (e) { console.log('(QR library not installed, use the code below)'); }
-      console.log('Pairing code (paste into the app if you cannot scan):\n' + code + '\n');
+      console.log(`\nDevice ID: ${d.deviceId}   (${d.settings.name})`);
+      let QR = null;
+      try { QR = require('qrcode'); } catch (e) {}
+      if (!QR) {
+        console.log('\n(QR library not installed, use the code below)');
+      } else if (args.includes('--terminal')) {
+        console.log('\n' + await QR.toString(code, { type: 'terminal', small: true, errorCorrectionLevel: 'L' }));
+      } else {
+        const file = path.join(store.HOME, 'pairing-qr.png');
+        fs.mkdirSync(store.HOME, { recursive: true });
+        fs.writeFileSync(file, await QR.toBuffer(code, { errorCorrectionLevel: 'L', margin: 4, scale: 12 }), { mode: 0o600 });
+        try { fs.chmodSync(file, 0o600); } catch (e) {}
+        const cleanup = 'setTimeout(()=>{try{const f=process.argv[1],fs=require("fs");if(Date.now()-fs.statSync(f).mtimeMs>570000)fs.unlinkSync(f)}catch(e){}},600000)';
+        spawn_detached(process.execPath, ['-e', cleanup, file]);
+        console.log(`\nQR image: ${file}`);
+        console.log('It deletes itself in 10 minutes because it contains the pairing token.');
+        if (!args.includes('--no-open')) openTarget(file);
+      }
+      console.log('\nPairing code (paste into the app if you cannot scan):\n' + code + '\n');
       break;
     }
     case 'open': {
       const d = store.load();
       const u = `http://127.0.0.1:${d.settings.port}/pair`;
-      const { spawn } = require('child_process');
-      const c = process.platform === 'darwin' ? ['open', [u]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : ['xdg-open', [u]];
-      spawn(c[0], c[1], { stdio: 'ignore', detached: true }).unref();
+      openTarget(u);
       console.log(u);
       break;
     }
