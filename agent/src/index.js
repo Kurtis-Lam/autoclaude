@@ -295,13 +295,13 @@ function start(opts = {}) {
 
   async function pairPage(res) {
     let img = '';
-    try { img = await require('qrcode').toDataURL(pairingCode(d), { margin: 1, width: 360, errorCorrectionLevel: 'M' }); } catch (e) {}
+    try { img = await require('qrcode').toDataURL(pairingCode(d), { margin: 4, width: 640, errorCorrectionLevel: 'L' }); } catch (e) {}
     const code = pairingCode(d);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><meta charset="utf-8"><title>AutoClaude pairing</title>
 <body style="font:16px system-ui;max-width:520px;margin:40px auto;padding:0 16px;color:#16222e">
 <h2>${d.settings.name.replace(/</g, '&lt;')}</h2><p>Device ID <b style="font-size:22px;letter-spacing:1px">${d.deviceId}</b></p>
-${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR library missing. Use the code below.</p>'}
+${img ? `<img src="${img}" style="width:100%;max-width:480px;height:auto;image-rendering:pixelated" alt="pairing QR">` : '<p>QR library missing. Use the code below.</p>'}
 <p>In the AutoClaude app choose <b>Add device</b> and scan this code.</p>
 <p>Or paste this pairing code:</p><textarea readonly rows="6" style="width:100%;font:12px monospace">${code}</textarea>
 <p style="color:#555">Keep this page private: the code gives full control of this agent.</p></body>`);
