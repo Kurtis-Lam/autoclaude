@@ -1,7 +1,7 @@
 'use strict';
 const T = require('./timeutil');
 
-const LIMIT_RE = /(upgrade to keep chatting|you(?:\u2019|'|\s)?(?:ve|have)?\s*(?:hit|reached) (?:your|the|a)[^.]{0,40}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+const LIMIT_RE = /(upgrade to keep chatting|keep chatting with claude|you(?:\u2019|'|\s)?(?:ve|have)?\s*(?:hit|reached) (?:your|the|a)[^.]{0,40}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|free (?:messages|usage) (?:return|reset|renew)[^.]{0,40}|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
 
 function limitSnippet(text) {
   const t = String(text || '').replace(/\s+/g, ' ');
