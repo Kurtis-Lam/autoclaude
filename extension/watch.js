@@ -15,7 +15,7 @@
   const log = (...a) => { try { console.log('[AutoClaude]', ...a); } catch (e) {} };
   try { log('limit watcher running, extension v' + chrome.runtime.getManifest().version); } catch (e) {}
 
-  function notice(text, key, refresh) {
+  function notice(text, key, refresh, label) {
     if (noticeKey === key) return;
     noticeKey = key;
     clearNotice();
@@ -25,7 +25,7 @@
       'b{display:block;margin-bottom:2px}.a{display:flex;gap:8px;margin-top:10px}button{border:0;border-radius:8px;padding:7px 12px;font:600 13px system-ui,sans-serif;cursor:pointer;background:#efece5;color:#1f1d1a}.y{background:#c15f3c;color:#fff}</style>' +
       '<div class="n" role="alert"><b>AutoClaude</b><span class="m"></span><div class="a"><button class="y"></button><button class="x">Dismiss</button></div></div>';
     root.querySelector('.m').textContent = text;
-    root.querySelector('.y').textContent = refresh ? 'Refresh page' : 'Try again';
+    root.querySelector('.y').textContent = label || (refresh ? 'Refresh page' : 'Try again');
     root.querySelector('.y').onclick = () => {
       if (refresh) { location.reload(); return; }
       retryAt = 0;
@@ -95,8 +95,10 @@
       } else {
         clearNotice();
         noticeKey = '';
-        if (info.scheduled) dismiss(path, info.scheduled);
-        else if (location.pathname === path) prompt(info, path, url);
+        if (info.scheduled) {
+          dismiss(path, info.scheduled);
+          notice('A continue is already scheduled for this chat.', 's:' + info.scheduled, false, 'OK');
+        } else if (location.pathname === path) prompt(info, path, url);
       }
     } catch (e) {
       retryAt = Date.now() + 30000;
