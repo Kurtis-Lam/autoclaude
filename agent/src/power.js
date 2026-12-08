@@ -28,6 +28,10 @@ function desiredWakes(d, now, days) {
       if (w > now + 30e3) out.add(w);
     }
   }
+  for (const c of d.continues || []) {
+    const w = Math.floor((c.at - lead) / 60e3) * 60e3;
+    if (c.status === 'pending' && w > now + 30e3) out.add(w);
+  }
   for (const q of d.queue) {
     const w = Math.floor((q.notBefore - 60e3) / 60e3) * 60e3;
     if (w > now + 30e3) out.add(w);
@@ -122,6 +126,7 @@ function wakeDisplay() {
 function holdIfDue(d, now) {
   if (!isMac) return;
   const day = T.parts(now, d.settings.tz).date;
+  if ((d.continues || []).some((c) => c.status === 'pending' && now > c.at - 4 * 60e3 && now < c.at + 6 * 60e3)) return holdAwake(600);
   for (const sc of d.schedules) {
     if (!sc.enabled) continue;
     const [h, m] = sc.time.split(':').map(Number);
