@@ -34,9 +34,19 @@ class Scheduler {
         continue;
       }
       for (const p of this.listProfiles()) {
-        if (sc.profiles === 'all' || sc.profiles.includes(p.dir)) this.jobs.submit({ type: 'send', profile: p.dir, source: 'schedule' });
+        if (sc.profiles === 'all' || sc.profiles.includes(p.dir)) this.jobs.submit({ type: 'send', profile: p.dir, model: sc.model, effort: sc.effort, source: 'schedule' });
       }
     }
+    for (const c of d.continues) {
+      if (c.status !== 'pending' || now < c.at) continue;
+      if (now - c.at > GRACE) {
+        Object.assign(c, { status: 'failed', detail: 'Missed: the computer was off or asleep', doneAt: now });
+        continue;
+      }
+      c.status = 'running';
+      this.jobs.submit({ type: 'send', profile: c.profile, message: 'continue', url: c.url, continueId: c.id, source: 'continue' });
+    }
+    d.continues = d.continues.filter((c) => !c.doneAt || now - c.doneAt < 24 * 3600e3);
     const keepFrom = T.addDays(day, -2);
     for (const k of Object.keys(d.fired)) if (k.slice(0, 10) < keepFrom) delete d.fired[k];
     this.store.save();
