@@ -131,7 +131,7 @@
   }
   async function scan(onStatus) {
     if (!isNative()) throw new Error('QR scanning only works in the installed Android app. Paste the pairing code instead.');
-    var BS = nativePlugin('BarcodeScanning');
+    var BS = nativePlugin('BarcodeScanner');
     if (!BS) throw new Error('This build is missing the Capacitor runtime. Rebuild the APK with build-apk.sh, or paste the pairing code.');
     var av = await BS.isGoogleBarcodeScannerModuleAvailable();
     if (!av.available) {
