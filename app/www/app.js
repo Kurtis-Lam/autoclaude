@@ -112,9 +112,16 @@
 
   function parsePair(text) {
     text = String(text || '').trim();
-    if (text.indexOf('AC1.') !== 0) throw new Error('Not an AutoClaude pairing code');
-    var b = text.slice(4).replace(/-/g, '+').replace(/_/g, '/');
-    var j = JSON.parse(decodeURIComponent(escape(atob(b))));
+    var m = text.replace(/\s+/g, '').match(/AC1\.[A-Za-z0-9_-]+/);
+    if (!m) {
+      var shown = text ? ' (it reads "' + text.slice(0, 24) + (text.length > 24 ? '\u2026' : '') + '")' : '';
+      throw new Error('That is not a current AutoClaude pairing code' + shown + '. Run "autoclaude qr" on the laptop and scan the new one.');
+    }
+    var j;
+    try {
+      var b = m[0].slice(4).replace(/-/g, '+').replace(/_/g, '/');
+      j = JSON.parse(decodeURIComponent(escape(atob(b))));
+    } catch (e) { throw new Error('The pairing code is damaged. Run "autoclaude qr" again.'); }
     if (!j.id || !j.token || !Array.isArray(j.urls)) throw new Error('Pairing code is incomplete');
     return j;
   }
@@ -140,7 +147,7 @@
       for (var i = 0; i < 40 && !av.available; i++) { await sleep(1500); av = await BS.isGoogleBarcodeScannerModuleAvailable(); }
       if (!av.available) throw new Error('The scanner is still downloading. Try again in a minute, or paste the code.');
     }
-    var r = await BS.scan({ formats: ['QR_CODE'] });
+    var r = await BS.scan({ formats: ['QR_CODE'], autoZoom: true });
     var b = r.barcodes && r.barcodes[0];
     if (!b) throw new Error('Nothing scanned');
     return b.rawValue;
