@@ -76,9 +76,14 @@
     !!document.querySelector('input[type=email],input[name=email]') && !composer();
 
   const captcha = () => {
-    const t = bodyText().toLowerCase();
-    const f = [].slice.call(document.querySelectorAll('iframe')).some((x) => /captcha|challenge|turnstile|recaptcha|hcaptcha/i.test(x.src || ''));
-    return f || /verify you are human|confirm you are human|checking your browser|security verification|captcha/.test(t);
+    const f = [].slice.call(document.querySelectorAll('iframe')).some((x) => {
+      const src = x.src || '';
+      if (!/captcha|challenge|turnstile/i.test(src) || /size=invisible/i.test(src)) return false;
+      const r = x.getBoundingClientRect();
+      return r.width >= 200 && r.height >= 50 && getComputedStyle(x).visibility !== 'hidden';
+    });
+    if (composer()) return false;
+    return f || /verify you are human|confirm you are human|checking your browser|security verification|captcha/.test(bodyText().toLowerCase());
   };
 
   async function waitFor(fn, seconds) {
@@ -336,21 +341,21 @@
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
   }
 
-  async function runCheck(job) {
-    await report('progress', 'opening Claude');
-    let early = null;
-    const c = await waitFor(() => { if (loggedOut()) return 'out'; early = limitText(); if (early) return 'limit'; return composer(); }, job.pageTimeout || 60);
-    if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
-    if (c === 'limit') { await finish(false, 'limit-reached', { text: early }); return closeAfter(); }
-    if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
+  async function runCheck() {
     await report('progress', 'looking for the limit popup');
+    const start = Date.now();
     let hit = null;
-    for (let i = 0; i < 20 && !hit; i++) {
+    for (;;) {
       hit = limitText();
-      if (!hit) await sleep(250);
+      if (hit || loggedOut()) break;
+      const waited = Date.now() - start;
+      if (waited >= 15000 || (waited >= 5000 && composer())) break;
+      await sleep(250);
     }
     if (hit) await finish(false, 'limit-reached', { text: hit });
-    else await finish(true, 'can-send');
+    else if (loggedOut()) return finish(false, 'Not logged in to claude.ai in this Chrome profile');
+    else if (composer()) await finish(true, 'can-send');
+    else return finish(false, captcha() ? 'Human verification is blocking claude.ai in this Chrome profile' : 'Claude did not load within 15 seconds');
     await closeAfter();
   }
 
@@ -375,7 +380,7 @@
       ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
     }, 2000);
     try {
-      if (job.type === 'check') await runCheck(job);
+      if (job.type === 'check') await runCheck();
       else await runSend(job);
     } catch (e) {
       if (e instanceof Stopped) return abandon();
