@@ -18,6 +18,8 @@ class Jobs {
     this.map = new Map();
     this.recent = [];
     this.chain = Promise.resolve();
+    this.perProfile = new Map();
+    this.nextLaunch = 0;
   }
 
   submit(o) {
@@ -48,8 +50,24 @@ class Jobs {
     this.map.set(job.id, job);
     this.recent.unshift(job);
     if (this.recent.length > 30) this.recent.length = 30;
-    this.chain = this.chain.then(() => this.exec(job)).catch(() => {});
+    if (job.type === 'check') this.runOn(job);
+    else this.chain = this.chain.then(() => this.runOn(job)).catch(() => {});
     return job;
+  }
+
+  runOn(job) {
+    const prev = this.perProfile.get(job.profile) || Promise.resolve();
+    const p = prev.then(() => this.exec(job)).catch(() => {});
+    this.perProfile.set(job.profile, p);
+    p.then(() => { if (this.perProfile.get(job.profile) === p) this.perProfile.delete(job.profile); });
+    return p;
+  }
+
+  async stagger() {
+    const now = Date.now();
+    const wait = Math.max(0, this.nextLaunch - now);
+    this.nextLaunch = Math.max(now, this.nextLaunch) + 400;
+    if (wait) await sleep(wait);
   }
 
   isCancelled(id) {
@@ -77,6 +95,10 @@ class Jobs {
     const base = job.url || 'https://claude.ai/new';
     job.status = 'launching';
     job.startedAt = Date.now();
+    if (job.type === 'check' && !this.sim) {
+      await this.stagger();
+      if (job.finished) return;
+    }
     this.arm(job, 90e3);
     try {
       if (this.sim) this.sim(job, this);
@@ -85,7 +107,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim && !job.cancelled) await sleep(3000);
+    if (!this.sim && !job.cancelled && job.type !== 'check') await sleep(3000);
   }
 
   arm(job, ms) {
