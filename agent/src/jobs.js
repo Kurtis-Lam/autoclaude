@@ -10,7 +10,8 @@ const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
 const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
 
 class Jobs {
-  constructor({ store, launch, sim }) {
+  constructor({ store, launch, sim, onFinish }) {
+    this.onFinish = onFinish || null;
     this.store = store;
     this.launchFn = launch;
     this.sim = sim || null;
@@ -28,7 +29,9 @@ class Jobs {
       type: o.type === 'check' ? 'check' : 'send',
       profile: o.profile,
       message: o.message || 'hi',
-      selectModel: true,
+      selectModel: !o.url,
+      url: o.url || null,
+      continueId: o.continueId || null,
       model,
       effort,
       requireEffort: true,
@@ -71,7 +74,7 @@ class Jobs {
   async exec(job) {
     if (job.finished) return;
     const port = this.store.data.settings.port;
-    const base = 'https://claude.ai/new';
+    const base = job.url || 'https://claude.ai/new';
     job.status = 'launching';
     job.startedAt = Date.now();
     this.arm(job, 90e3);
@@ -102,7 +105,7 @@ class Jobs {
     j.status = 'running';
     this.arm(j, RUN_TIMEOUT);
     return {
-      id: j.id, type: j.type, message: j.message, selectModel: j.selectModel, model: j.model, effort: j.effort,
+      id: j.id, profile: j.profile, chat: !!j.url, type: j.type, message: j.message, selectModel: j.selectModel, model: j.model, effort: j.effort,
       requireEffort: j.requireEffort, closeWindow: j.closeWindow, pageTimeout: 60
     };
   }
@@ -157,6 +160,7 @@ class Jobs {
       d.avail[job.profile] = { canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt };
     }
     this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
+    if (this.onFinish) this.onFinish(job, ok, now);
     this.store.save();
     job.resolve();
   }
