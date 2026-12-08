@@ -9,6 +9,34 @@
     d[path] = until;
     try { sessionStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {}
   };
+  let noticeHost = null;
+  let noticeKey = '';
+  const clearNotice = () => { if (noticeHost) { noticeHost.remove(); noticeHost = null; } };
+  const log = (...a) => { try { console.log('[AutoClaude]', ...a); } catch (e) {} };
+  try { log('limit watcher running, extension v' + chrome.runtime.getManifest().version); } catch (e) {}
+
+  function notice(text, key, refresh) {
+    if (noticeKey === key) return;
+    noticeKey = key;
+    clearNotice();
+    const host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<style>.n{position:fixed;left:16px;bottom:16px;z-index:2147483647;max-width:min(380px,90vw);background:#1f1d1a;color:#fff;border-radius:12px;padding:12px 14px;font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.35)}' +
+      'b{display:block;margin-bottom:2px}.a{display:flex;gap:8px;margin-top:10px}button{border:0;border-radius:8px;padding:7px 12px;font:600 13px system-ui,sans-serif;cursor:pointer;background:#efece5;color:#1f1d1a}.y{background:#c15f3c;color:#fff}</style>' +
+      '<div class="n" role="alert"><b>AutoClaude</b><span class="m"></span><div class="a"><button class="y"></button><button class="x">Dismiss</button></div></div>';
+    root.querySelector('.m').textContent = text;
+    root.querySelector('.y').textContent = refresh ? 'Refresh page' : 'Try again';
+    root.querySelector('.y').onclick = () => {
+      if (refresh) { location.reload(); return; }
+      retryAt = 0;
+      noticeKey = '';
+      clearNotice();
+    };
+    root.querySelector('.x').onclick = clearNotice;
+    noticeHost = host;
+    document.documentElement.appendChild(host);
+  }
+
   const local = (ts) => new Date(ts - new Date(ts).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
   function prompt(info, path, url) {
@@ -43,6 +71,7 @@
       q('.y').disabled = false;
       q('.e').textContent = (r && r.error) || 'Could not reach AutoClaude on this computer';
     };
+    ['focusin', 'focusout'].forEach((t) => host.addEventListener(t, (e) => e.stopPropagation()));
     document.documentElement.appendChild(host);
   }
 
@@ -56,12 +85,25 @@
     checking = true;
     try {
       const url = location.origin + path;
+      log('limit detected:', text);
       const info = await chrome.runtime.sendMessage({ t: 'limit', url, text });
-      if (!info || !info.ok) retryAt = Date.now() + 30000;
-      else if (info.scheduled) dismiss(path, info.scheduled);
-      else if (location.pathname === path) prompt(info, path, url);
+      if (!info || !info.ok) {
+        retryAt = Date.now() + 30000;
+        const why = (info && info.error) || 'The AutoClaude extension did not get an answer from the agent.';
+        log('cannot offer a continue:', why);
+        notice('Limit reached, but a continue could not be offered. ' + why, 'e:' + why, false);
+      } else {
+        clearNotice();
+        noticeKey = '';
+        if (info.scheduled) dismiss(path, info.scheduled);
+        else if (location.pathname === path) prompt(info, path, url);
+      }
     } catch (e) {
       retryAt = Date.now() + 30000;
+      const stale = /context invalidated|receiving end does not exist/i.test(String((e && e.message) || e));
+      log('cannot offer a continue:', e && e.message ? e.message : e);
+      if (stale) notice('Limit reached, but the AutoClaude extension was reloaded or updated since this page opened. Refresh the page and it will offer to schedule a continue.', 'stale', true);
+      else notice('Limit reached, but the AutoClaude extension failed: ' + ((e && e.message) || e), 'x:' + ((e && e.message) || e), false);
     }
     checking = false;
   }, 2000);
