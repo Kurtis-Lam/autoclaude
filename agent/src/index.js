@@ -161,19 +161,19 @@ function start(opts = {}) {
     if (path === '/ext/limit') {
       const reset = parseReset(b.text, now, d.settings.tz).resetAt;
       return send(res, 200, {
-        profiles, profile: guess,
+        profile: guess,
         resetAt: (reset || now + 5 * 3600e3) + 60e3,
         scheduled: existing ? Math.max(existing.at, now + 10 * 60e3) : null
       });
     }
-    if (!known) return send(res, 400, { error: 'Unknown account' });
+    if (!guess) return send(res, 400, { error: 'Could not tell which Chrome profile this is. Run Check usage once for this profile from the app.' });
     if (!(b.at > now - 60e3 && b.at < now + 8 * 24 * 3600e3)) return send(res, 400, { error: 'Pick a time within the next 8 days' });
     if (existing && existing.status === 'running') return send(res, 400, { error: 'A continue is being sent right now' });
-    const c = { id: store.rid(), profile: b.profile, url: b.url, title: String(b.title || '').slice(0, 120), at: Number(b.at), status: 'pending', detail: '', attempts: 0 };
+    const c = { id: store.rid(), profile: guess, url: b.url, title: String(b.title || '').slice(0, 120), at: Number(b.at), status: 'pending', detail: '', attempts: 0 };
     d.continues = d.continues.filter((x) => x !== existing).concat(c);
     store.save();
     waker.force();
-    return send(res, 200, { id: c.id });
+    return send(res, 200, { id: c.id, profile: guess });
   }
 
   async function api(req, res, url, path) {
