@@ -11,6 +11,8 @@
   var timer = null;
   var enter = null;
   var avOK = {};
+  var reorder = false;
+  var dragging = false;
 
   var IC = {
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M17 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/>',
@@ -28,6 +30,10 @@
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>',
     next: '<polyline points="9 18 15 12 9 6"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    up: '<polyline points="18 15 12 9 6 15"/>',
+    down: '<polyline points="6 9 12 15 18 9"/>',
+    grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
     qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>'
   };
   function ic(n) { return '<span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg></span>'; }
@@ -135,6 +141,7 @@
     online[d.id] = ok;
     save();
     toast(ok ? 'Linked ' + d.name : 'Saved, but the laptop is not reachable from this network yet');
+    return d;
   }
   async function scan(onStatus) {
     if (!isNative()) throw new Error('QR scanning only works in the installed Android app. Paste the pairing code instead.');
@@ -220,6 +227,19 @@
   var CONN = { connected: ['on', 'Connected'], disconnected: ['off', 'Disconnected'], idle: ['', 'Idle'] };
 
   function name(s, dir) { var p = s.profiles.find(function (x) { return x.dir === dir; }); return p ? p.name : dir; }
+  function sortedProfiles(d, s) {
+    var list = s.profiles.slice();
+    if (d.sort === 'name') {
+      return list.sort(function (a, b) {
+        var x = String(a.name || a.dir).toLowerCase(), y = String(b.name || b.dir).toLowerCase();
+        return x < y ? -1 : x > y ? 1 : a.dir < b.dir ? -1 : 1;
+      });
+    }
+    var ord = d.order || [];
+    return list.map(function (p, i) { var k = ord.indexOf(p.dir); return { p: p, i: i, k: k < 0 ? 1e6 : k }; })
+      .sort(function (a, b) { return a.k - b.k || a.i - b.i; })
+      .map(function (x) { return x.p; });
+  }
   function activeJobs(s) { return s.jobs.filter(function (j) { return j.status !== 'done' && j.status !== 'failed'; }); }
 
   function usageHTML(p, now) {
@@ -235,7 +255,24 @@
       (all ? '<button class="btn small stop" data-a="stop-all">' + ic('stop') + 'Stop all</button>'
         : '<button class="btn small tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button>') + '</div>';
     if (!s.profiles.length) out += '<div class="card empty">No Chrome profiles found on this laptop.</div>';
-    s.profiles.forEach(function (p) {
+    var list = sortedProfiles(d, s);
+    var byName = d.sort === 'name';
+    if (list.length > 1) {
+      out += '<div class="toolbar"><div class="seg" role="group" aria-label="Sort accounts">' +
+        '<button class="' + (byName ? '' : 'on') + '" data-a="sort" data-m="custom">Custom</button>' +
+        '<button class="' + (byName ? 'on' : '') + '" data-a="sort" data-m="name">Name</button></div>' +
+        (byName ? '' : '<button class="btn small ' + (reorder ? 'primary' : 'tonal') + '" data-a="reorder">' + ic(reorder ? 'check' : 'sliders') + (reorder ? 'Done' : 'Reorder') + '</button>') + '</div>';
+    }
+    if (reorder && !byName && list.length > 1) {
+      out += '<div class="rlist">' + list.map(function (p, i) {
+        return '<div class="card rrow" data-p="' + esc(p.dir) + '"><div class="handle" aria-label="Drag to reorder">' + ic('grip') + '</div>' + avatarHTML(d, p) +
+          '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
+          '<button class="iconbtn" data-a="move" data-d="up" data-p="' + esc(p.dir) + '" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>' + ic('up') + '</button>' +
+          '<button class="iconbtn" data-a="move" data-d="down" data-p="' + esc(p.dir) + '" aria-label="Move down"' + (i === list.length - 1 ? ' disabled' : '') + '>' + ic('down') + '</button></div>';
+      }).join('') + '</div>';
+      return out;
+    }
+    list.forEach(function (p) {
       var captcha = active.some(function (j) { return j.profile === p.dir && j.status === 'captcha'; });
       var c = CONN[p.connection];
       var btn = function (type, cls, icon, label) {
@@ -276,6 +313,7 @@
   }
 
   function render() {
+    if (dragging) return;
     $app.innerHTML = view.name === 'home' ? homeHTML() : deviceHTML();
     var e = enter;
     enter = null;
@@ -310,7 +348,7 @@
       schedulePoll();
     }, busy ? 2000 : 8000);
   }
-  function go(v) { enter = v.name === 'home' ? 'back' : 'fwd'; view = v; render(); if (v.name === 'device') refresh(); else refreshHome(); schedulePoll(); }
+  function go(v) { reorder = false; enter = v.name === 'home' ? 'back' : 'fwd'; view = v; render(); if (v.name === 'device') refresh(); else refreshHome(); schedulePoll(); }
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { if (view.name === 'device') refresh(); else refreshHome(); } });
 
   function pairSheet() {
@@ -319,7 +357,7 @@
       '<div class="actions"><button class="btn" id="p-x">Cancel</button><button class="btn tonal" id="p-add">Add</button></div><div class="err" id="p-err"></div><div class="hint" id="p-msg"></div>');
     var err = function (m) { o.querySelector('#p-err').textContent = m; };
     var msg = function (m) { o.querySelector('#p-msg').textContent = m; };
-    async function doAdd(t) { try { await addDevice(t); o.remove(); refreshHome(); } catch (e) { err(e.message); } }
+    async function doAdd(t) { try { var nd = await addDevice(t); o.remove(); refreshHome(); if (online[nd.id]) profilesSheet(nd, true); } catch (e) { err(e.message); } }
     o.querySelector('#p-scan').onclick = async function () {
       var b = this; err(''); msg(''); b.disabled = true;
       try { await doAdd(await scan(msg)); }
@@ -354,7 +392,7 @@
   function schedSheet(sc) {
     var s = cache[view.id];
     var sel = !sc ? [] : sc.profiles === 'all' ? s.profiles.map(function (p) { return p.dir; }) : sc.profiles;
-    var boxes = s.profiles.map(function (p) {
+    var boxes = sortedProfiles(dev(view.id), s).map(function (p) {
       return '<label class="check"><input type="checkbox" class="sp" value="' + esc(p.dir) + '"' + (sel.indexOf(p.dir) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
     }).join('');
     var df = defaults(s);
@@ -374,11 +412,102 @@
     };
   }
 
+  async function profilesSheet(d, first) {
+    var data;
+    try { data = await api(d, '/api/profiles'); }
+    catch (e) { toast(/not found/i.test(e.message) ? 'Update the laptop agent to choose accounts. Run the installer again.' : e.message); return; }
+    var list = sortedProfiles(d, { profiles: data.profiles || [] });
+    if (!list.length) { toast('No Chrome profiles found on this laptop'); return; }
+    var rows = list.map(function (p) {
+      var on = first && !data.chosen ? true : p.included;
+      return '<label class="check pick-row"><input type="checkbox" class="pc" value="' + esc(p.dir) + '"' + (on ? ' checked' : '') + '>' + avatarHTML(d, p) +
+        '<span class="grow"><span class="title ellipsis" style="display:block">' + esc(p.name) + '</span><span class="sub ellipsis" style="display:block">' + esc(p.email || p.dir) + '</span></span></label>';
+    }).join('');
+    var o = sheet('<h2>' + (first ? 'Choose accounts to add' : 'Choose accounts') + '</h2>' +
+      '<div class="hint" style="margin-top:0">Pick the Chrome profiles AutoClaude should use on this laptop.</div>' +
+      '<div class="toolbar" style="margin-top:12px"><span class="sub" id="pc-count"></span><button class="btn small tonal" id="pc-all">Select all</button></div>' +
+      '<div class="pick">' + rows + '</div>' +
+      '<div class="actions"><button class="btn" id="pc-x">' + (first ? 'Skip' : 'Cancel') + '</button><button class="btn primary" id="pc-save">Save</button></div><div class="err" id="pc-err"></div>');
+    var boxes = [].slice.call(o.querySelectorAll('.pc'));
+    var sync = function () {
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      o.querySelector('#pc-count').textContent = n + ' of ' + boxes.length + ' selected';
+      o.querySelector('#pc-all').textContent = n === boxes.length ? 'Select none' : 'Select all';
+      o.querySelector('#pc-save').disabled = n === 0;
+    };
+    boxes.forEach(function (b) { b.addEventListener('change', sync); });
+    o.querySelector('#pc-all').onclick = function () {
+      var all = boxes.every(function (b) { return b.checked; });
+      boxes.forEach(function (b) { b.checked = !all; });
+      sync();
+    };
+    o.querySelector('#pc-x').onclick = function () { o.remove(); };
+    o.querySelector('#pc-save').onclick = async function () {
+      var picked = boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+      try {
+        cache[d.id] = await api(d, '/api/profiles', 'PUT', { profiles: picked.length === boxes.length ? 'all' : picked });
+        o.remove(); toast('Accounts saved');
+        if (view.name === 'device' && view.id === d.id) render(); else refreshHome();
+      } catch (e) { o.querySelector('#pc-err').textContent = e.message; }
+    };
+    sync();
+  }
+
+  document.addEventListener('pointerdown', function (e) {
+    var h = e.target.closest && e.target.closest('.handle');
+    var row = h && h.closest('.rrow');
+    var d = view.name === 'device' ? dev(view.id) : null;
+    if (!row || !d || !cache[d.id]) return;
+    e.preventDefault();
+    var rows = [].slice.call(row.parentNode.querySelectorAll('.rrow'));
+    var n = rows.length;
+    var from = rows.indexOf(row);
+    var step = n > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : row.offsetHeight;
+    var startY = e.clientY;
+    var startScroll = window.scrollY;
+    var to = from;
+    var lastY = e.clientY;
+    dragging = true;
+    row.classList.add('drag');
+    var place = function () {
+      var dy = lastY - startY + (window.scrollY - startScroll);
+      row.style.transform = 'translateY(' + dy + 'px)';
+      to = Math.max(0, Math.min(n - 1, Math.round(from + dy / step)));
+      rows.forEach(function (r, i) {
+        if (r === row) return;
+        var shift = from < to && i > from && i <= to ? -step : from > to && i >= to && i < from ? step : 0;
+        r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+      });
+    };
+    var scroller = setInterval(function () {
+      if (lastY < 90) window.scrollBy(0, -10); else if (lastY > window.innerHeight - 90) window.scrollBy(0, 10); else return;
+      place();
+    }, 16);
+    var move = function (ev) { lastY = ev.clientY; place(); };
+    var done = function () {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', done);
+      document.removeEventListener('pointercancel', done);
+      clearInterval(scroller);
+      dragging = false;
+      if (to !== from) {
+        var order = rows.map(function (r) { return r.dataset.p; });
+        order.splice(to, 0, order.splice(from, 1)[0]);
+        d.order = order; d.sort = 'custom'; save();
+      }
+      render();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', done);
+    document.addEventListener('pointercancel', done);
+  });
+
   function optionsSheet(d) {
     var current = (cache[d.id] && cache[d.id].info.name) || d.name;
     var o = sheet('<h2>Laptop options</h2>' +
       '<label class="f">Laptop name</label><input type="text" id="o-name" maxlength="60" value="' + esc(current) + '">' +
       '<label class="f">Add a remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788">' +
+      '<button class="btn tonal block" id="o-prof" style="margin-top:14px">' + ic('users') + 'Choose accounts</button>' +
       '<div class="actions"><button class="btn danger" id="o-del">Remove laptop</button><button class="btn primary" id="o-save">Save</button></div><div class="err" id="o-err"></div>');
     o.querySelector('#o-save').onclick = async function () {
       var u = o.querySelector('#o-url').value.trim().replace(/\/+$/, '');
@@ -395,6 +524,7 @@
       }
       o.remove(); render(); refresh();
     };
+    o.querySelector('#o-prof').onclick = function () { o.remove(); profilesSheet(d, false); };
     o.querySelector('#o-del').onclick = function () {
       o.remove();
       confirmSheet('Remove this laptop?', 'Its schedules keep running on the laptop.', 'Remove', function () {
@@ -431,6 +561,14 @@
         el.disabled = true;
         cache[d.id] = await api(d, '/api/continues/' + el.dataset.c, 'DELETE');
         render();
+      }
+      else if (a === 'sort') { d.sort = el.dataset.m === 'name' ? 'name' : 'custom'; if (d.sort === 'name') reorder = false; save(); render(); }
+      else if (a === 'reorder') { reorder = !reorder; render(); }
+      else if (a === 'move') {
+        var order = sortedProfiles(d, cache[d.id]).map(function (x) { return x.dir; });
+        var at = order.indexOf(el.dataset.p);
+        var to = el.dataset.d === 'up' ? at - 1 : at + 1;
+        if (at >= 0 && to >= 0 && to < order.length) { order.splice(to, 0, order.splice(at, 1)[0]); d.order = order; d.sort = 'custom'; save(); render(); }
       }
       else if (a === 'sched-new') schedSheet(null);
       else if (a === 'sched-edit') schedSheet(cache[d.id].schedules.find(function (x) { return x.id === el.dataset.s; }));
