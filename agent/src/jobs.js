@@ -39,6 +39,7 @@ class Jobs {
       requireEffort: true,
       closeWindow: false,
       source: o.source || 'manual',
+      parallel: o.type === 'check' || o.source === 'schedule' || o.source === 'continue',
       status: 'queued',
       detail: '',
       createdAt: Date.now(),
@@ -50,7 +51,7 @@ class Jobs {
     this.map.set(job.id, job);
     this.recent.unshift(job);
     if (this.recent.length > 30) this.recent.length = 30;
-    if (job.type === 'check') this.runOn(job);
+    if (job.parallel) this.runOn(job);
     else this.chain = this.chain.then(() => this.runOn(job)).catch(() => {});
     return job;
   }
@@ -95,7 +96,7 @@ class Jobs {
     const base = job.url || 'https://claude.ai/new';
     job.status = 'launching';
     job.startedAt = Date.now();
-    if (job.type === 'check' && !this.sim) {
+    if (job.parallel && !this.sim) {
       await this.stagger();
       if (job.finished) return;
     }
@@ -107,7 +108,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim && !job.cancelled && job.type !== 'check') await sleep(3000);
+    if (!this.sim && !job.cancelled && !job.parallel) await sleep(3000);
   }
 
   arm(job, ms) {
