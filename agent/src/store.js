@@ -33,6 +33,7 @@ function defaults() {
       port: 7788
     },
     schedules: [],
+    continues: [],
     lastSent: {},
     avail: {},
     lastResult: {},
