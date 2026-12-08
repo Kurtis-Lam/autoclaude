@@ -31,6 +31,7 @@
   const finish = async (ok, detail, data) => {
     log(ok ? 'DONE' : 'FAILED', detail || '');
     clearInterval(beat);
+    window.__acRunning = false;
     try { sessionStorage.removeItem(KEY); } catch (e) {}
     await ask({ t: 'report', status: ok ? 'done' : 'failed', detail, data }).catch(() => null);
   };
@@ -64,7 +65,7 @@
   const bodyText = () => (document.body ? document.body.innerText : '');
   const MENU = '[role=menuitem],[role=option],[role=menuitemradio],[data-radix-collection-item]';
 
-  const LIMIT_RE = /(upgrade to keep chatting|you(?:\u2019|'|\s)?(?:ve|have)?\s*(?:hit|reached) (?:your|the|a)[^.]{0,40}limit|limit (?:reached|hit)|(?:out of|run out of) (?:free )?(?:messages|usage)|you(?:'|\u2019)re out of (?:free )?(?:messages|usage)|(?:usage|message|session|daily|free)[a-z ]{0,12}limit[^.]{0,80}reset)/i;
+  const LIMIT_RE = window.__acLimitRe;
   const limitText = () => {
     const t = bodyText().replace(/\s+/g, ' ');
     const x = t.match(LIMIT_RE);
@@ -259,17 +260,25 @@
     e.focus();
     ['keydown', 'keypress', 'keyup'].forEach((t) => e.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
   };
-  const isSent = () => location.pathname.indexOf('/chat/') === 0 || !!document.querySelector('button[aria-label^="Stop"]');
+  const userCount = () => document.querySelectorAll('[data-testid="user-message"]').length;
 
   async function runSend(job) {
     await report('progress', 'waiting for chat box');
+    const limitNow = () => (job.chat ? window.__acBanner() : limitText());
+    let before = 0;
+    const isSent = () => {
+      if (document.querySelector('button[aria-label^="Stop"]')) return true;
+      if (!job.chat) return location.pathname.indexOf('/chat/') === 0;
+      const box = composer();
+      return userCount() > before || (!!box && boxText(box).indexOf(job.message.slice(0, 20)) < 0);
+    };
     let early = null;
-    const c = await waitFor(() => { if (loggedOut()) return 'out'; early = limitText(); if (early) return 'limit'; return composer(); }, job.pageTimeout || 60);
+    const c = await waitFor(() => { if (loggedOut()) return 'out'; early = limitNow(); if (early) return 'limit'; return composer(); }, job.pageTimeout || 60);
     if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
     if (c === 'limit') return finish(false, 'limit-reached', { text: early });
     if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
-    await sleep(1500);
-    const pre = limitText();
+    await sleep(job.chat ? 4000 : 1500);
+    const pre = limitNow();
     if (pre) return finish(false, 'limit-reached', { text: pre });
 
     if (job.selectModel) {
@@ -288,6 +297,7 @@
     await sleep(600);
 
     await report('progress', 'sending');
+    before = userCount();
     clicked = true;
     let how = '';
     const attempt = async (preferEnter) => {
@@ -303,7 +313,7 @@
     let blocked = null;
     const confirmSent = (secs) => waitFor(() => {
       if (isSent()) return true;
-      blocked = limitText();
+      blocked = limitNow();
       return !!blocked;
     }, secs);
 
@@ -320,7 +330,7 @@
     if (blocked) { clicked = false; return finish(false, 'limit-reached', { text: blocked }); }
     if (!sent) { clicked = false; return finish(false, 'Message not confirmed as sent (the chat did not open; ' + how + ')'); }
     await sleep(4000);
-    const after = limitText();
+    const after = limitNow();
     if (after) return finish(false, 'limit-reached', { text: after });
     await finish(true, 'sent');
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
@@ -351,6 +361,7 @@
 
   const abandon = async () => {
     clearInterval(beat);
+    window.__acRunning = false;
     try { sessionStorage.removeItem(KEY); } catch (e) {}
     if (clicked) await ask({ t: 'report', status: 'done', detail: 'sent' }).catch(() => null);
     await ask({ t: 'close', windowToo: false }).catch(() => {});
@@ -359,7 +370,7 @@
   (async () => {
     const job = await ask({ t: 'job' }).catch(() => null);
     if (job && job.error === 'cancelled') return abandon();
-    if (!job || job.error) { try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+    if (!job || job.error) { window.__acRunning = false; try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
     beat = setInterval(() => {
       ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
     }, 2000);
