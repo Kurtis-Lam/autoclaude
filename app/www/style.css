@@ -47,7 +47,7 @@ button { cursor: pointer; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mono { font-variant-numeric: tabular-nums; }
 .section-title { display: flex; align-items: center; gap: 8px; margin: 6px 2px 0; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
-.section-title span { background: var(--surface2); border-radius: 999px; padding: 0 8px; }
+.section-title > span { background: var(--surface2); border-radius: 999px; padding: 0 8px; }
 .section-title .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .note { color: var(--muted); font-size: 12.5px; margin: 0 2px; }
 
