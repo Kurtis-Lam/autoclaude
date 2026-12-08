@@ -374,6 +374,7 @@
 
   (async () => {
     const job = await ask({ t: 'job' }).catch(() => null);
+    if (job && job.reload) return setTimeout(() => location.reload(), 2500);
     if (job && job.error === 'cancelled') return abandon();
     if (!job || job.error) { window.__acRunning = false; try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
     beat = setInterval(() => {
