@@ -194,7 +194,7 @@
       '<button class="iconbtn" data-a="reload" aria-label="Refresh">' + ic('refresh') + '</button></div>';
     var body = '';
     if (offlineErr[d.id] || on === false) body += '<div class="card bad"><div class="title">' + (offlineErr[d.id] === OUTDATED ? 'Update needed' : 'Cannot reach this laptop') + '</div><div class="sub">' + (offlineErr[d.id] === OUTDATED ? OUTDATED : 'It must be awake and on the same Wi-Fi, or reachable through Tailscale.') + '</div></div>';
-    if (s) body += accountsHTML(d, s) + scheduleHTML(s);
+    if (s) body += scheduleHTML(s) + continuesHTML(s) + accountsHTML(d, s);
     else if (on !== false) body += '<div class="skel"></div><div class="skel"></div>';
     return head + '<div class="content nonav">' + body + '</div>';
   }
@@ -249,13 +249,23 @@
   function scheduleHTML(s) {
     var rows = s.schedules.slice().sort(function (a, b) { return a.time < b.time ? -1 : 1; }).map(function (x) {
       var who = x.profiles === 'all' ? 'All accounts' : x.profiles.map(function (p) { return name(s, p); }).join(', ');
-      return '<div class="card"><div class="line"><div class="grow"><div class="timebig mono">' + esc(x.time) + '</div><div class="sub">' + esc(who) + '</div></div>' +
+      return '<div class="card"><div class="line"><div class="grow"><div class="timebig mono">' + esc(x.time) + '</div><div class="sub">' + esc(who) + ' · ' + esc(x.model || defaults(s).model) + ', ' + esc(x.effort || defaults(s).effort) + ' effort</div></div>' +
         '<label class="switch"><input type="checkbox" data-a="sched-toggle" data-s="' + x.id + '"' + (x.enabled ? ' checked' : '') + ' aria-label="Enabled"><span></span></label></div>' +
         '<div class="actions end"><button class="btn small" data-a="sched-edit" data-s="' + x.id + '">' + ic('edit') + 'Edit</button><button class="btn small danger" data-a="sched-del" data-s="' + x.id + '">' + ic('trash') + 'Delete</button></div></div>';
     }).join('');
-    return '<div class="section-title">Scheduled \u201chi\u201d <button class="btn small primary" data-a="sched-new">' + ic('plus') + 'Add</button></div>' +
-      '<div class="hint" style="margin:0 0 8px">Scheduled sends use ' + esc(defaults(s).model) + ', ' + esc(defaults(s).effort) + ' effort. Change it in laptop options.</div>' +
+    return '<div class="section-title">Scheduled messages <button class="btn small primary" data-a="sched-new">' + ic('plus') + 'Add</button></div>' +
       (rows || '<div class="card empty">No send times yet.</div>');
+  }
+
+  var CSTAT = { pending: ['queued', 'Scheduled'], running: ['running', 'Sending'], sent: ['done', 'Sent'], failed: ['failed', 'Failed'] };
+  function continuesHTML(s) {
+    var rows = s.continues.slice().sort(function (a, b) { return a.at - b.at; }).map(function (c) {
+      var st = CSTAT[c.status];
+      return '<div class="card"><div class="line"><div class="grow"><div class="timebig mono">' + esc(clock(c.at, s.tz, true)) + '</div><div class="sub ellipsis">' + esc(name(s, c.profile)) + (c.title ? ' · ' + esc(c.title) : '') + '</div></div>' +
+        '<span class="pill ' + st[0] + '">' + st[1] + '</span></div>' + (c.detail ? '<div class="hint">' + esc(c.detail) + '</div>' : '') +
+        '<div class="actions end"><button class="btn small danger" data-a="cont-del" data-c="' + esc(c.id) + '">' + ic('trash') + (c.status === 'pending' || c.status === 'running' ? 'Cancel' : 'Clear') + '</button></div></div>';
+    }).join('');
+    return '<div class="section-title">Scheduled continues</div>' + (rows || '<div class="card empty">No continues scheduled.</div>');
   }
 
   function render() {
@@ -277,9 +287,10 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\.([2-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.([3-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
+      if (s.info.name && s.info.name !== d.name) { d.name = s.info.name; save(); }
       online[d.id] = true; delete offlineErr[d.id];
     } catch (e) { online[d.id] = false; offlineErr[d.id] = e.message; }
     if (view.name === 'device' && view.id === d.id && !document.activeElement.matches('input,textarea')) render();
@@ -339,13 +350,16 @@
     var boxes = s.profiles.map(function (p) {
       return '<label class="check"><input type="checkbox" class="sp" value="' + esc(p.dir) + '"' + (sel.indexOf(p.dir) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
     }).join('');
+    var df = defaults(s);
     var o = sheet('<h2>' + (sc ? 'Edit send time' : 'New send time') + '</h2><label class="f">Time (' + esc(s.tz) + ', daily)</label><input type="time" id="s-time" value="' + (sc ? sc.time : '09:00') + '">' +
       '<label class="f">Accounts</label>' + boxes +
+      '<label class="f">Model</label><select id="s-model">' + optsHTML(MODELS, (sc && sc.model) || df.model) + '</select>' +
+      '<label class="f">Effort</label><select id="s-effort">' + optsHTML(EFFORTS, (sc && sc.effort) || df.effort) + '</select>' +
       '<div class="actions"><button class="btn" id="s-x">Cancel</button><button class="btn primary" id="s-save">Save</button></div><div class="err" id="s-err"></div>');
     o.querySelector('#s-x').onclick = function () { o.remove(); };
     o.querySelector('#s-save').onclick = async function () {
       var picked = [].slice.call(o.querySelectorAll('.sp')).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-      var body = { time: o.querySelector('#s-time').value, profiles: picked };
+      var body = { time: o.querySelector('#s-time').value, profiles: picked, model: o.querySelector('#s-model').value, effort: o.querySelector('#s-effort').value };
       try {
         cache[view.id] = await api(dev(view.id), '/api/schedules' + (sc ? '/' + sc.id : ''), sc ? 'PUT' : 'POST', body);
         o.remove(); render();
@@ -354,10 +368,9 @@
   }
 
   function optionsSheet(d) {
-    var df = defaults(cache[d.id]);
-    var o = sheet('<h2>' + esc(d.name) + '</h2>' +
-      '<label class="f">Scheduled sends: model</label><select id="o-model">' + optsHTML(MODELS, df.model) + '</select>' +
-      '<label class="f">Scheduled sends: effort</label><select id="o-effort">' + optsHTML(EFFORTS, df.effort) + '</select>' +
+    var current = (cache[d.id] && cache[d.id].info.name) || d.name;
+    var o = sheet('<h2>Laptop options</h2>' +
+      '<label class="f">Laptop name</label><input type="text" id="o-name" maxlength="60" value="' + esc(current) + '">' +
       '<label class="f">Add a remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788">' +
       '<div class="actions"><button class="btn danger" id="o-del">Remove laptop</button><button class="btn primary" id="o-save">Save</button></div><div class="err" id="o-err"></div>');
     o.querySelector('#o-save').onclick = async function () {
@@ -365,9 +378,14 @@
       if (u && !/^https?:\/\/.+/.test(u)) { o.querySelector('#o-err').textContent = 'Enter an address starting with http://'; return; }
       if (u && d.urls.indexOf(u) < 0) d.urls.push(u);
       save();
-      try {
-        cache[d.id] = await api(d, '/api/settings', 'PUT', { model: o.querySelector('#o-model').value, effort: o.querySelector('#o-effort').value });
-      } catch (e) { o.querySelector('#o-err').textContent = e.message; return; }
+      var n = o.querySelector('#o-name').value.trim();
+      if (!n) { o.querySelector('#o-err').textContent = 'Enter a name'; return; }
+      if (n !== current) {
+        try {
+          cache[d.id] = await api(d, '/api/settings', 'PUT', { name: n });
+          d.name = n; save();
+        } catch (e) { o.querySelector('#o-err').textContent = e.message; return; }
+      }
       o.remove(); render(); refresh();
     };
     o.querySelector('#o-del').onclick = function () {
@@ -401,6 +419,11 @@
         el.disabled = true;
         cache[d.id] = a === 'stop' ? await api(d, '/api/jobs/' + el.dataset.j + '/stop', 'POST') : await api(d, '/api/stop', 'POST', { source: 'all' });
         toast('Stopped'); render();
+      }
+      else if (a === 'cont-del') {
+        el.disabled = true;
+        cache[d.id] = await api(d, '/api/continues/' + el.dataset.c, 'DELETE');
+        render();
       }
       else if (a === 'sched-new') schedSheet(null);
       else if (a === 'sched-edit') schedSheet(cache[d.id].schedules.find(function (x) { return x.id === el.dataset.s; }));
