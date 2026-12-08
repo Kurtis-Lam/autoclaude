@@ -13,7 +13,7 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -62,9 +62,14 @@ function start(opts = {}) {
       Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
     }
   };
+  const visibleProfiles = () => {
+    const all = chrome.listProfiles();
+    const inc = d.settings.included;
+    return Array.isArray(inc) ? all.filter((p) => inc.includes(p.dir)) : all;
+  };
   const jobs = new Jobs({ store, launch, sim, onFinish });
   const waker = new power.Waker({ store });
-  const scheduler = new Scheduler({ store, jobs, listProfiles: chrome.listProfiles });
+  const scheduler = new Scheduler({ store, jobs, listProfiles: visibleProfiles });
 
   function send(res, code, obj, extra) {
     res.writeHead(code, Object.assign({
@@ -125,7 +130,7 @@ function start(opts = {}) {
         effort: pick(EFFORTS, d.settings.effort) || EFFORTS[0]
       },
       options: { models: MODELS, efforts: EFFORTS },
-      profiles: chrome.listProfiles().map((p) => profileView(p, now)),
+      profiles: visibleProfiles().map((p) => profileView(p, now)),
       schedules: d.schedules,
       continues: d.continues,
       jobs: jobs.recent.slice(0, 30).map((j) => jobs.view(j))
@@ -133,7 +138,7 @@ function start(opts = {}) {
   }
 
   function resolveTargets(v) {
-    const dirs = chrome.listProfiles().map((p) => p.dir);
+    const dirs = visibleProfiles().map((p) => p.dir);
     if (v === 'all') return dirs;
     if (Array.isArray(v) && v.length && v.every((x) => dirs.includes(x))) return v;
     return null;
@@ -152,7 +157,7 @@ function start(opts = {}) {
     const b = await readBody(req);
     const now = Date.now();
     if (!CHAT_RE.test(b.url || '')) return send(res, 400, { error: 'Not a Claude chat' });
-    const profiles = chrome.listProfiles().map((p) => ({ dir: p.dir, name: p.name, email: p.email }));
+    const profiles = visibleProfiles().map((p) => ({ dir: p.dir, name: p.name, email: p.email }));
     const known = profiles.some((p) => p.dir === b.profile);
     const em = String(b.email || '').trim().toLowerCase();
     const byEmail = em ? profiles.filter((p) => String(p.email || '').toLowerCase() === em) : [];
@@ -179,6 +184,27 @@ function start(opts = {}) {
   async function api(req, res, url, path) {
     const m = req.method;
     if (path === '/api/state' && m === 'GET') return send(res, 200, buildState());
+    if (path === '/api/profiles' && m === 'GET') {
+      const inc = d.settings.included;
+      return send(res, 200, {
+        chosen: !!d.settings.profilesChosen,
+        profiles: chrome.listProfiles().map((p) => ({
+          dir: p.dir, name: p.name, email: p.email,
+          avatar: p.pic ? p.pic.mtime : 0, avatarUrl: p.picUrl || '',
+          included: Array.isArray(inc) ? inc.includes(p.dir) : true
+        }))
+      });
+    }
+    if (path === '/api/profiles' && (m === 'PUT' || m === 'POST')) {
+      const b = await readBody(req);
+      const all = chrome.listProfiles().map((p) => p.dir);
+      const chosen = b.profiles === 'all' ? all : Array.isArray(b.profiles) ? all.filter((x) => b.profiles.includes(x)) : [];
+      if (!chosen.length) return send(res, 400, { error: 'Pick at least one account' });
+      d.settings.included = chosen.length === all.length ? null : chosen;
+      d.settings.profilesChosen = true;
+      store.save();
+      return send(res, 200, buildState());
+    }
     const am = path.match(/^\/api\/avatar\/(.+)$/);
     if (am && m === 'GET') {
       let dir = '';
