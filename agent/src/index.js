@@ -154,11 +154,14 @@ function start(opts = {}) {
     if (!CHAT_RE.test(b.url || '')) return send(res, 400, { error: 'Not a Claude chat' });
     const profiles = chrome.listProfiles().map((p) => ({ dir: p.dir, name: p.name, email: p.email }));
     const known = profiles.some((p) => p.dir === b.profile);
+    const em = String(b.email || '').trim().toLowerCase();
+    const byEmail = em ? profiles.filter((p) => String(p.email || '').toLowerCase() === em) : [];
+    const guess = known ? b.profile : byEmail.length === 1 ? byEmail[0].dir : profiles.length === 1 ? profiles[0].dir : null;
     const existing = d.continues.find((c) => c.url === b.url && (c.status === 'pending' || c.status === 'running'));
     if (path === '/ext/limit') {
       const reset = parseReset(b.text, now, d.settings.tz).resetAt;
       return send(res, 200, {
-        profiles, profile: known ? b.profile : null,
+        profiles, profile: guess,
         resetAt: (reset || now + 5 * 3600e3) + 60e3,
         scheduled: existing ? Math.max(existing.at, now + 10 * 60e3) : null
       });
