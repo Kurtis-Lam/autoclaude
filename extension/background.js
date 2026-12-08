@@ -1,7 +1,12 @@
 const origin = (port) => `http://127.0.0.1:${Number(port) || 7788}`;
 
 const post = async (port, path, body) => {
-  const r = await fetch(`${origin(port)}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let r;
+  try {
+    r = await fetch(`${origin(port)}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) {
+    return { ok: false, error: `Cannot reach the AutoClaude agent on this computer (port ${Number(port) || 7788}). Is it running? Try "autoclaude status".` };
+  }
   const j = await r.json().catch(() => ({}));
   return Object.assign(j, { ok: r.ok });
 };
