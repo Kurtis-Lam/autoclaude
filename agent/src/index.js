@@ -1,6 +1,8 @@
 'use strict';
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const nodePath = require('path');
 const { spawn } = require('child_process');
 const store = require('./store');
 const T = require('./timeutil');
@@ -15,6 +17,21 @@ const VERSION = '2.3.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const EXT_DIR = nodePath.join(__dirname, '..', '..', 'extension');
+
+function extensionStamp(dir = EXT_DIR) {
+  const hash = crypto.createHash('sha256');
+  const walk = (folder) => {
+    for (const name of fs.readdirSync(folder).sort()) {
+      if (name.startsWith('.')) continue;
+      const file = nodePath.join(folder, name);
+      if (fs.statSync(file).isDirectory()) walk(file);
+      else hash.update(nodePath.relative(dir, file).replace(/\\/g, '/')).update(fs.readFileSync(file));
+    }
+  };
+  try { walk(dir); } catch (e) { return ''; }
+  return hash.digest('hex').slice(0, 16);
+}
 
 function start(opts = {}) {
   const d = store.load();
@@ -299,6 +316,7 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
       if (path === '/pair') return isLoopback(req) ? pairPage(res) : send(res, 403, { error: 'Open this page on the laptop itself' });
       if (path.startsWith('/ext/')) {
         if (!isLoopback(req)) return send(res, 403, { error: 'forbidden' });
+        if (path === '/ext/stamp' && req.method === 'GET') return send(res, 200, { stamp: extensionStamp() });
         if (path === '/ext/job' && req.method === 'GET') {
           const id = url.searchParams.get('id') || '';
           if (jobs.isCancelled(id)) return send(res, 410, { error: 'cancelled' });
