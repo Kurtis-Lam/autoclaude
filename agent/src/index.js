@@ -9,9 +9,11 @@ const { Jobs, MODELS, EFFORTS, pick } = require('./jobs');
 const { Scheduler } = require('./schedule');
 const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
+const { parseReset } = require('./limit');
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const FALLBACK_RESET = 5 * 3600e3;
+const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function start(opts = {}) {
@@ -19,6 +21,7 @@ function start(opts = {}) {
   if (opts.port) d.settings.port = opts.port;
   Object.assign(d.settings, { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, wakeForSchedule: true, keepAwake: true });
   d.queue = [];
+  for (const c of d.continues) if (c.status === 'running') Object.assign(c, { status: 'failed', detail: 'AutoClaude restarted during the send', doneAt: Date.now() });
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
         jobs.claim(job.id);
@@ -31,7 +34,18 @@ function start(opts = {}) {
     power.wakeDisplay();
     chrome.launch(profile, url);
   };
-  const jobs = new Jobs({ store, launch, sim });
+  const onFinish = (job, ok, now) => {
+    const c = job.continueId && d.continues.find((x) => x.id === job.continueId);
+    if (!c) return;
+    c.attempts += 1;
+    if (!ok && job.detail === 'limit-reached' && c.attempts < 3) {
+      const av = d.avail[job.profile];
+      Object.assign(c, { status: 'pending', at: (av.resetAt || now + 30 * 60e3) + 60e3, detail: 'Still limited, rescheduled' });
+    } else {
+      Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
+    }
+  };
+  const jobs = new Jobs({ store, launch, sim, onFinish });
   const waker = new power.Waker({ store });
   const scheduler = new Scheduler({ store, jobs, listProfiles: chrome.listProfiles });
 
@@ -96,6 +110,7 @@ function start(opts = {}) {
       options: { models: MODELS, efforts: EFFORTS },
       profiles: chrome.listProfiles().map((p) => profileView(p, now)),
       schedules: d.schedules,
+      continues: d.continues,
       jobs: jobs.recent.slice(0, 30).map((j) => jobs.view(j))
     };
   }
@@ -109,6 +124,36 @@ function start(opts = {}) {
 
   function cleanMessage(m) {
     return typeof m === 'string' && m.trim().length > 0 && m.length <= 2000 ? m.trim() : null;
+  }
+
+  const badChoice = (b) =>
+    b.model !== undefined && !pick(MODELS, b.model) ? 'Model must be one of: ' + MODELS.join(', ')
+      : b.effort !== undefined && !pick(EFFORTS, b.effort) ? 'Effort must be one of: ' + EFFORTS.join(', ') : null;
+
+  async function extContinue(req, res, path) {
+    if (!String(req.headers.origin || '').startsWith('chrome-extension://')) return send(res, 403, { error: 'forbidden' });
+    const b = await readBody(req);
+    const now = Date.now();
+    if (!CHAT_RE.test(b.url || '')) return send(res, 400, { error: 'Not a Claude chat' });
+    const profiles = chrome.listProfiles().map((p) => ({ dir: p.dir, name: p.name, email: p.email }));
+    const known = profiles.some((p) => p.dir === b.profile);
+    const existing = d.continues.find((c) => c.url === b.url && (c.status === 'pending' || c.status === 'running'));
+    if (path === '/ext/limit') {
+      const reset = parseReset(b.text, now, d.settings.tz).resetAt;
+      return send(res, 200, {
+        profiles, profile: known ? b.profile : null,
+        resetAt: (reset || now + 5 * 3600e3) + 60e3,
+        scheduled: existing ? Math.max(existing.at, now + 10 * 60e3) : null
+      });
+    }
+    if (!known) return send(res, 400, { error: 'Unknown account' });
+    if (!(b.at > now - 60e3 && b.at < now + 8 * 24 * 3600e3)) return send(res, 400, { error: 'Pick a time within the next 8 days' });
+    if (existing && existing.status === 'running') return send(res, 400, { error: 'A continue is being sent right now' });
+    const c = { id: store.rid(), profile: b.profile, url: b.url, title: String(b.title || '').slice(0, 120), at: Number(b.at), status: 'pending', detail: '', attempts: 0 };
+    d.continues = d.continues.filter((x) => x !== existing).concat(c);
+    store.save();
+    waker.force();
+    return send(res, 200, { id: c.id });
   }
 
   async function api(req, res, url, path) {
@@ -129,7 +174,8 @@ function start(opts = {}) {
       const targets = resolveTargets(b.profiles);
       if (!TIME_RE.test(b.time || '')) return send(res, 400, { error: 'Time must be HH:MM (24h)' });
       if (!targets) return send(res, 400, { error: 'Pick at least one account' });
-      const sc = { id: store.rid(), time: b.time, profiles: targets, enabled: true };
+      if (badChoice(b)) return send(res, 400, { error: badChoice(b) });
+      const sc = { id: store.rid(), time: b.time, profiles: targets, enabled: true, model: pick(MODELS, b.model) || undefined, effort: pick(EFFORTS, b.effort) || undefined };
       d.schedules.push(sc);
       scheduler.markPast(sc);
       store.save();
@@ -153,6 +199,9 @@ function start(opts = {}) {
         if ('time' in b) { if (!TIME_RE.test(b.time || '')) return send(res, 400, { error: 'Time must be HH:MM (24h)' }); sc.time = b.time; }
         if ('profiles' in b) { const t = resolveTargets(b.profiles); if (!t) return send(res, 400, { error: 'Pick at least one account' }); sc.profiles = t; }
         if ('enabled' in b) sc.enabled = !!b.enabled;
+        if (badChoice(b)) return send(res, 400, { error: badChoice(b) });
+        if (b.model !== undefined) sc.model = pick(MODELS, b.model);
+        if (b.effort !== undefined) sc.effort = pick(EFFORTS, b.effort);
         d.schedules[i] = sc;
         if ('time' in b || ('enabled' in b && sc.enabled)) scheduler.markPast(sc);
         store.save();
@@ -163,6 +212,11 @@ function start(opts = {}) {
 
     if (path === '/api/settings' && (m === 'PUT' || m === 'POST')) {
       const b = await readBody(req);
+      if ('name' in b) {
+        const v = String(b.name || '').trim();
+        if (!v || v.length > 60) return send(res, 400, { error: 'Name must be 1 to 60 characters' });
+        d.settings.name = v;
+      }
       if ('model' in b) {
         const v = pick(MODELS, b.model);
         if (!v) return send(res, 400, { error: 'Model must be one of: ' + MODELS.join(', ') });
@@ -174,6 +228,17 @@ function start(opts = {}) {
         d.settings.effort = v;
       }
       store.save();
+      return send(res, 200, buildState());
+    }
+
+    const cm = path.match(/^\/api\/continues\/([a-f0-9]+)$/);
+    if (cm && m === 'DELETE') {
+      const c = d.continues.find((x) => x.id === cm[1]);
+      if (!c) return send(res, 404, { error: 'Continue not found' });
+      d.continues = d.continues.filter((x) => x !== c);
+      for (const j of jobs.recent.slice()) if (j.continueId === c.id) jobs.cancel(j.id);
+      store.save();
+      waker.force();
       return send(res, 200, buildState());
     }
 
@@ -245,6 +310,7 @@ ${img ? `<img src="${img}" width="320" height="320" alt="pairing QR">` : '<p>QR 
           const r = jobs.report(String(b.id || ''), b);
           return send(res, 200, { ok: !!r.ok, cancelled: !!r.cancelled });
         }
+        if ((path === '/ext/limit' || path === '/ext/continue') && req.method === 'POST') return await extContinue(req, res, path);
         return send(res, 404, { error: 'Not found' });
       }
       if (path.startsWith('/api/')) {
