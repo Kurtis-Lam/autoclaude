@@ -46,27 +46,21 @@
     root.innerHTML = '<style>.o{position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:grid;place-items:center;font:15px/1.4 system-ui,sans-serif}' +
       '.c{background:#fff;color:#1f1d1a;border-radius:14px;padding:20px;width:min(340px,90vw);box-shadow:0 12px 40px rgba(0,0,0,.3)}' +
       'h2{margin:0 0 6px;font-size:18px}p{margin:0}label{display:block;margin:12px 0 4px;font-size:13px;color:#6d675e}' +
-      'input,select{box-sizing:border-box;width:100%;padding:8px;border:1px solid #d8d3c8;border-radius:8px;font:inherit;background:#fff;color:#1f1d1a}' +
+      'input{box-sizing:border-box;width:100%;padding:8px;border:1px solid #d8d3c8;border-radius:8px;font:inherit;background:#fff;color:#1f1d1a}' +
       '.a{display:flex;gap:8px;margin-top:16px}button{flex:1;border:0;border-radius:9px;padding:10px;font:600 15px system-ui,sans-serif;cursor:pointer;background:#efece5;color:#1f1d1a}' +
       '.y{background:#c15f3c;color:#fff}.e{color:#b3261e;font-size:13px;margin-top:8px}</style>' +
       '<div class="o"><div class="c" role="dialog" aria-modal="true"><h2>Limit reached</h2><p>Set schedule for continue?</p>' +
       '<label>Send "continue" at</label><input type="datetime-local" class="t">' +
-      '<label>Account (this Chrome profile)</label><select class="p"></select>' +
       '<div class="a"><button class="n">No</button><button class="y">Yes</button></div><div class="e"></div></div></div>';
     const q = (s) => root.querySelector(s);
-    const select = q('.p');
-    if (!info.profile) select.add(new Option('Choose account', ''));
-    info.profiles.forEach((p) => select.add(new Option(p.email ? p.name + ' (' + p.email + ')' : p.name, p.dir)));
-    select.value = info.profile || '';
     q('.t').value = local(info.resetAt);
     const close = () => { host.remove(); open = false; };
     q('.n').onclick = () => { dismiss(path, info.resetAt); close(); };
     q('.y').onclick = async () => {
       const at = new Date(q('.t').value).getTime();
-      if (!select.value) { q('.e').textContent = 'Choose the account first'; return; }
       if (!at) { q('.e').textContent = 'Pick a time'; return; }
       q('.y').disabled = true;
-      const r = await chrome.runtime.sendMessage({ t: 'continue', url, at, profile: select.value, title: document.title.replace(/\s*[-\u2013|]\s*Claude\s*$/, '') }).catch(() => null);
+      const r = await chrome.runtime.sendMessage({ t: 'continue', url, at, title: document.title.replace(/\s*[-\u2013|]\s*Claude\s*$/, '') }).catch(() => null);
       if (r && r.ok) { dismiss(path, at); close(); return; }
       q('.y').disabled = false;
       q('.e').textContent = (r && r.error) || 'Could not reach AutoClaude on this computer';
