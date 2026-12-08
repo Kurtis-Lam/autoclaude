@@ -106,6 +106,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual((await call(`/api/jobs/${one.id}/stop`, 'POST')).code, 404);
   await sleep(300);
 
+  const url = 'https://claude.ai/chat/0000aaaa-bbbb';
+  const ext = (p, b, o = 'chrome-extension://test') => fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: o }, body: JSON.stringify(b) });
+  assert.strictEqual((await ext('/ext/continue', { url, profile: 'Default', at: Date.now() }, 'https://example.com')).status, 403);
+  assert.strictEqual((await ext('/ext/continue', { url, profile: 'Default', at: Date.now() })).status, 200);
+  app.scheduler.tick(Date.now() + 1000);
+  await sleep(400);
+  assert.strictEqual((await call('/api/state')).body.continues[0].status, 'sent');
+  assert.strictEqual((await (await ext('/ext/limit', { url, text: 'limit reached, resets in 2 hours' })).json()).scheduled, null);
+  r = await call('/api/settings', 'PUT', { name: 'Desk' });
+  assert.strictEqual(r.body.info.name, 'Desk');
+  r = await call('/api/schedules', 'POST', { time: '10:00', profiles: ['Default'], model: 'sonnet', effort: 'high' });
+  assert.strictEqual(r.body.schedules.pop().model, 'Sonnet');
+
   app.close();
   console.log('selftest OK');
   process.exit(0);
