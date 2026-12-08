@@ -10,11 +10,12 @@ if ! command -v node >/dev/null 2>&1; then echo "Node.js is required."; exit 1; 
 if [ ! -f "$SRC/manifest.json" ]; then echo "Extension source not found at $SRC"; exit 1; fi
 if [ ! -d "$CHROME_DIR" ]; then echo "Chrome data folder not found: $CHROME_DIR"; exit 1; fi
 
-if ! osascript -e 'tell application "System Events" to get name of first process' >/dev/null 2>&1; then
-  echo "Terminal needs Accessibility permission to press buttons and type in dialogs."
-  echo "System Settings > Privacy & Security > Accessibility > enable your terminal app, then run this again."
+HAVE_AX=1
+if ! osascript -e 'tell application "System Events" to tell process "Finder" to get name of menu bar item 1 of menu bar 1' >/dev/null 2>&1; then
+  HAVE_AX=0
+  echo "Terminal lacks Accessibility permission, so Load unpacked will be a manual step."
+  echo "To automate it: System Settings > Privacy & Security > Accessibility > enable your terminal app, quit and reopen the terminal, then run this again."
   open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-  exit 1
 fi
 
 mkdir -p "$EXT"
@@ -146,7 +147,7 @@ focus_load_button() {
 }
 
 press_load_unpacked() {
-osascript - "$EXT" "$WID" <<'AS'
+osascript - "$EXT" "$WID" >/dev/null 2>&1 <<'AS'
 on run argv
   set p to item 1 of argv
   tell application "Google Chrome"
@@ -223,8 +224,7 @@ for entry in "${PROFILES[@]}"; do
 
   if [ "$st" = "[]" ]; then
     echo "  not installed, adding"
-    if focus_load_button; then
-      press_load_unpacked
+    if [ "$HAVE_AX" = "1" ] && focus_load_button && press_load_unpacked; then
       sleep 2
       st=$(get_state)
     else
