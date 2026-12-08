@@ -6,9 +6,23 @@ const post = async (port, path, body) => {
   return Object.assign(j, { ok: r.ok });
 };
 
+const newStamp = async (port) => {
+  const r = await fetch(`${origin(port)}/ext/stamp`).then((x) => x.json()).catch(() => null);
+  if (!r || !r.stamp) return null;
+  const s = await chrome.storage.local.get('stamp');
+  return s.stamp === r.stamp ? null : r.stamp;
+};
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.t === 'job') {
+      const stamp = await newStamp(msg.port);
+      if (stamp) {
+        await chrome.storage.local.set({ stamp });
+        sendResponse({ reload: true });
+        setTimeout(() => chrome.runtime.reload(), 200);
+        return;
+      }
       const r = await fetch(`${origin(msg.port)}/ext/job?id=${encodeURIComponent(msg.id)}`);
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.profile) await chrome.storage.local.set({ profile: j.profile, port: msg.port });
