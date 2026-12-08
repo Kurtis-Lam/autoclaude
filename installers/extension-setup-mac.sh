@@ -25,6 +25,8 @@ echo "Synced extension to $EXT"
 JS_INFO='(function(){window.__ac=null;chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true},function(){chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:false},function(l){window.__ac=JSON.stringify(l.filter(function(e){return e.name==="AutoClaude Helper"}).map(function(e){return {id:e.id,state:e.state}}))})});return "started"})()'
 JS_FOCUS='(function(){try{var t=document.querySelector("extensions-manager").shadowRoot.querySelector("extensions-toolbar");var b=t.shadowRoot.querySelector("#loadUnpacked");b.focus();return t.shadowRoot.activeElement===b?"focused":"notfocused"}catch(e){return "err "+e}})()'
 
+JS_LOAD='(function(){chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true},function(){chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true},function(){})});return "started"})()'
+
 WID=""
 
 cjs() {
@@ -171,7 +173,20 @@ AS
 }
 
 manual_step() {
+  local out i st
   printf '%s' "$EXT" | pbcopy
+  out=$(cjs "$JS_LOAD")
+  if [ "$out" = "started" ]; then
+    echo "  Developer mode is on and the Load unpacked dialog is open."
+    echo "  Press Cmd+Shift+G, paste (path is in your clipboard), Enter, Enter. Waiting for the install..."
+    for i in $(seq 1 90); do
+      sleep 2
+      st=$(get_state)
+      case "$st" in *'"id"'*) return 0 ;; esac
+    done
+    echo "  Timed out waiting for the install."
+    return 0
+  fi
   echo "  Automation unavailable here. In the open window: turn on Developer mode, click Load unpacked,"
   echo "  press Cmd+Shift+G, paste (path is in your clipboard), Enter, Enter."
   read -r -p "  Press Enter when done: " _
