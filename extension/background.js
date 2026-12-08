@@ -18,6 +18,15 @@ const newStamp = async (port) => {
   return s.stamp === r.stamp ? null : r.stamp;
 };
 
+const accountEmail = async () => {
+  try {
+    const u = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' });
+    return (u && u.email) || '';
+  } catch (e) {
+    return '';
+  }
+};
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.t === 'job') {
@@ -42,16 +51,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true, cancelled: !!j.cancelled });
     } else if (msg.t === 'limit') {
       const s = await chrome.storage.local.get(['profile', 'port']);
-      let email = '';
-      try {
-        const u = await chrome.identity.getProfileUserInfo({ accountStatus: 'ANY' });
-        email = (u && u.email) || '';
-      } catch (e) {}
-      sendResponse(await post(s.port, '/ext/limit', { url: msg.url, text: msg.text, profile: s.profile, email }));
+      sendResponse(await post(s.port, '/ext/limit', { url: msg.url, text: msg.text, profile: s.profile, email: await accountEmail() }));
     } else if (msg.t === 'continue') {
-      const s = await chrome.storage.local.get(['port']);
-      const r = await post(s.port, '/ext/continue', { url: msg.url, at: msg.at, profile: msg.profile, title: msg.title });
-      if (r.ok) await chrome.storage.local.set({ profile: msg.profile });
+      const s = await chrome.storage.local.get(['profile', 'port']);
+      const r = await post(s.port, '/ext/continue', { url: msg.url, at: msg.at, profile: s.profile, email: await accountEmail(), title: msg.title });
+      if (r.ok && r.profile) await chrome.storage.local.set({ profile: r.profile });
       sendResponse(r);
     } else if (msg.t === 'close' && sender.tab) {
       if (msg.windowToo) chrome.windows.remove(sender.tab.windowId);
