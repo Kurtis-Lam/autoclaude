@@ -29,6 +29,7 @@ function defaults() {
       wakeForSchedule: true,
       wakeLeadMinutes: 2,
       defaultMessage: 'hi',
+      continueMessage: 'continue',
       publicUrl: '',
       port: 7788
     },
