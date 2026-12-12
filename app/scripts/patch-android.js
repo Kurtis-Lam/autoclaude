@@ -22,9 +22,9 @@ for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK
 fs.writeFileSync(manifest, x);
 console.log('AndroidManifest patched');
 
-const version = (process.env.AC_VERSION || fs.readFileSync(path.join(root, '..', 'VERSION'), 'utf8')).trim();
+const version = (process.env.AC_VERSION || fs.readFileSync(path.join(root, '..', 'VERSION.txt'), 'utf8')).trim();
 const parts = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
-if (!parts) { console.error('VERSION must look like 1.2.3'); process.exit(1); }
+if (!parts) { console.error('VERSION.txt must look like 1.2.3'); process.exit(1); }
 const code = Number(parts[1]) * 1000000 + Number(parts[2]) * 1000 + Number(parts[3]);
 
 let repo = process.env.GITHUB_REPOSITORY || '';
