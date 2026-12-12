@@ -60,7 +60,7 @@ launchctl bootstrap "gui/$UIDN" "$PLIST"
 sleep 2
 
 echo
-echo "Scheduled sends need the Mac awake. AutoClaude can wake it a couple of minutes before each send."
+echo "AutoClaude wakes the Mac a couple of minutes before each scheduled send, runs it, then puts the Mac back to sleep."
 read -r -p "Allow that now? Your password is asked once. [Y/n] " ANS || ANS=n
 case "${ANS:-Y}" in
   [nN]*) echo "Skipped. Run later: autoclaude wake-setup" ;;
