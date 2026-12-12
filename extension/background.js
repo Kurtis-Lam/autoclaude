@@ -51,7 +51,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true, cancelled: !!j.cancelled });
     } else if (msg.t === 'limit') {
       const s = await chrome.storage.local.get(['profile', 'port']);
-      sendResponse(await post(s.port, '/ext/limit', { url: msg.url, text: msg.text, profile: s.profile, email: await accountEmail() }));
+      sendResponse(await post(s.port, '/ext/limit', { url: msg.url, text: msg.text, title: msg.title, profile: s.profile, email: await accountEmail() }));
     } else if (msg.t === 'continue') {
       const s = await chrome.storage.local.get(['profile', 'port']);
       const r = await post(s.port, '/ext/continue', { url: msg.url, at: msg.at, profile: s.profile, email: await accountEmail(), title: msg.title });
