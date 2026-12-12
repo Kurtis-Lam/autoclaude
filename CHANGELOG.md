@@ -1,3 +1,7 @@
+## 2.9.1
+- Fixes "Could not open the model menu" failures: the helper now confirms the menu is open from several signals and tries click, Enter, Space and the arrow key before giving up, and the error now says what the page looked like.
+- Reload the extensions after updating (Reload extensions button).
+
 ## 2.9.0
 - The Mac now wakes itself for every scheduled send and continue, plugged in or on battery, lid open or closed, runs it, then goes back to sleep. If you were using the Mac during the run it is left awake.
 - No more retries: a failed send stays failed. Removed the automatic resend, the re-send of a stuck message and the re-plan of a continue that was still limited.
