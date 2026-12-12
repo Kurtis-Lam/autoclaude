@@ -24,10 +24,7 @@ function defaults() {
       effort: 'Low',
       requireEffort: true,
       closeWindow: false,
-      keepAwake: true,
       graceMinutes: 60,
-      wakeForSchedule: true,
-      wakeLeadMinutes: 2,
       defaultMessage: 'hi',
       continueMessage: 'continue',
       publicUrl: '',
@@ -40,7 +37,7 @@ function defaults() {
     lastResult: {},
     fired: {},
     wakeEvents: [],
-    queue: [],
+    errors: [],
     log: []
   };
 }
@@ -79,6 +76,14 @@ function log(msg) {
   if (process.stdout.isTTY) console.log(new Date().toISOString(), msg);
 }
 
+function error(where, msg) {
+  data.errors = data.errors || [];
+  data.errors.unshift({ t: Date.now(), where, msg: String(msg || '').slice(0, 300) });
+  if (data.errors.length > 40) data.errors.length = 40;
+  log(`ERROR ${where}: ${msg}`);
+  save();
+}
+
 function rid() { return crypto.randomBytes(6).toString('hex'); }
 
-module.exports = { data, load, save, log, rid, HOME, FILE };
+module.exports = { data, load, save, log, error, rid, HOME, FILE };
