@@ -114,8 +114,13 @@
   };
   const key = (type, k, code, kc, target) =>
     target.dispatchEvent(new KeyboardEvent(type, { key: k, code, keyCode: kc, which: kc, bubbles: true, cancelable: true }));
+  const triggerOpen = () => {
+    const b = selector();
+    return !!b && (b.getAttribute('aria-expanded') === 'true' || b.getAttribute('data-state') === 'open');
+  };
   const menuOpen = () => {
-    const l = document.querySelectorAll('[role=menu],[role=listbox],[data-radix-popper-content-wrapper]');
+    if (triggerOpen()) return true;
+    const l = document.querySelectorAll('[role=menu],[role=listbox],[data-radix-popper-content-wrapper],[role=menuitem],[role=option],[role=menuitemradio]');
     for (let i = 0; i < l.length; i++) if (vis(l[i])) return true;
     return false;
   };
@@ -145,13 +150,28 @@
   };
   const menuDump = () =>
     [].slice.call(document.querySelectorAll(MENU)).filter(vis).map((e) => txt(e).slice(0, 24)).slice(0, 10).join(' | ');
+  const openDiag = () => {
+    const b = selector();
+    const roles = [].slice.call(document.querySelectorAll('[role]')).filter(vis).map((e) => e.getAttribute('role')).filter((r, i, a) => a.indexOf(r) === i).slice(0, 8).join(',');
+    return b ? `expanded=${b.getAttribute('aria-expanded')} state=${b.getAttribute('data-state')} roles=${roles || 'none'}` : 'selector missing';
+  };
   async function openMenu() {
     if (menuOpen()) return true;
-    const b = selector();
-    if (b) fire(b);
-    for (let i = 0; i < 8; i++) {
-      await sleep(400);
-      if (menuOpen()) return true;
+    const tries = [
+      (b) => fire(b),
+      (b) => b.click(),
+      (b) => { b.focus(); key('keydown', 'Enter', 'Enter', 13, b); key('keyup', 'Enter', 'Enter', 13, b); },
+      (b) => { b.focus(); key('keydown', ' ', 'Space', 32, b); key('keyup', ' ', 'Space', 32, b); },
+      (b) => { b.focus(); key('keydown', 'ArrowDown', 'ArrowDown', 40, b); }
+    ];
+    for (const go of tries) {
+      const b = selector();
+      if (!b) { await sleep(400); continue; }
+      go(b);
+      for (let i = 0; i < 6; i++) {
+        await sleep(250);
+        if (menuOpen()) return true;
+      }
     }
     return false;
   }
@@ -162,7 +182,7 @@
     if (st.effortOk) return null;
 
     await report('progress', 'selecting model');
-    if (!(await openMenu())) return `Could not open the model menu (selector shows "${st.text}"); nothing sent`;
+    if (!(await openMenu())) return `Could not open the model menu (selector shows "${st.text}"; ${openDiag()}); nothing sent`;
     if (!st.modelOk) {
       const want = norm(job.model);
       const hits = [];
