@@ -13,7 +13,7 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -119,6 +119,8 @@ function start(opts = {}) {
       error: conn === 'disconnected' && c ? c.detail : '',
       usage: !av ? null : limited ? 'limited' : 'available',
       resetAt: limited ? av.resetAt || null : null,
+      limitUrl: limited ? av.chatUrl || '' : '',
+      limitTitle: limited ? av.chatTitle || '' : '',
       busy: jobs.recent.some((j) => j.profile === p.dir && !j.finished)
     };
   }
@@ -130,7 +132,8 @@ function start(opts = {}) {
       now, tz: d.settings.tz,
       settings: {
         model: pick(MODELS, d.settings.model) || MODELS[0],
-        effort: pick(EFFORTS, d.settings.effort) || EFFORTS[0]
+        effort: pick(EFFORTS, d.settings.effort) || EFFORTS[0],
+        message: d.settings.defaultMessage || 'hi'
       },
       options: { models: MODELS, efforts: EFFORTS },
       profiles: visibleProfiles().map((p) => profileView(p, now)),
@@ -155,6 +158,35 @@ function start(opts = {}) {
     b.model !== undefined && !pick(MODELS, b.model) ? 'Model must be one of: ' + MODELS.join(', ')
       : b.effort !== undefined && !pick(EFFORTS, b.effort) ? 'Effort must be one of: ' + EFFORTS.join(', ') : null;
 
+  function recordLimit(dir, text, now, extra) {
+    const r = parseReset(text, now, d.settings.tz);
+    const prev = d.avail[dir];
+    const held = !!prev && prev.canSend === false && now < (prev.resetAt || prev.at + FALLBACK_RESET);
+    d.avail[dir] = Object.assign({
+      canSend: false,
+      at: held && !r.resetAt && !prev.resetAt ? prev.at : now,
+      resetText: r.resetText || (held ? prev.resetText : ''),
+      resetAt: r.resetAt || (held ? prev.resetAt : null)
+    }, extra);
+    d.conn = d.conn || {};
+    d.conn[dir] = { ok: true, at: now, detail: 'limit-reached' };
+    store.save();
+  }
+
+  function addContinue({ profile, url, title, at, message, auto }) {
+    const key = url || '';
+    const existing = d.continues.find((c) => c.profile === profile && (c.url || '') === key && (c.status === 'pending' || c.status === 'running'));
+    if (existing && existing.status === 'running') return { error: 'A continue is being sent right now' };
+    const c = {
+      id: store.rid(), profile, url: url || null, title: String(title || '').slice(0, 120), at: Number(at),
+      status: 'pending', detail: '', attempts: 0, message: message || undefined, auto: !!auto
+    };
+    d.continues = d.continues.filter((x) => x !== existing).concat(c);
+    store.save();
+    waker.force();
+    return { c };
+  }
+
   async function extContinue(req, res, path) {
     if (!String(req.headers.origin || '').startsWith('chrome-extension://')) return send(res, 403, { error: 'forbidden' });
     const b = await readBody(req);
@@ -168,7 +200,9 @@ function start(opts = {}) {
     const existing = d.continues.find((c) => c.url === b.url && (c.status === 'pending' || c.status === 'running'));
     if (path === '/ext/limit') {
       const reset = parseReset(b.text, now, d.settings.tz).resetAt;
+      if (guess) recordLimit(guess, b.text, now, { chatUrl: b.url, chatTitle: String(b.title || '').slice(0, 120) });
       return send(res, 200, {
+        recorded: !!guess,
         profile: guess,
         resetAt: (reset || now + 5 * 3600e3) + 60e3,
         scheduled: existing ? Math.max(existing.at, now + 10 * 60e3) : null
@@ -176,12 +210,9 @@ function start(opts = {}) {
     }
     if (!guess) return send(res, 400, { error: 'Could not tell which Chrome profile this is. Run Check usage once for this profile from the app.' });
     if (!(b.at > now - 60e3 && b.at < now + 8 * 24 * 3600e3)) return send(res, 400, { error: 'Pick a time within the next 8 days' });
-    if (existing && existing.status === 'running') return send(res, 400, { error: 'A continue is being sent right now' });
-    const c = { id: store.rid(), profile: guess, url: b.url, title: String(b.title || '').slice(0, 120), at: Number(b.at), status: 'pending', detail: '', attempts: 0 };
-    d.continues = d.continues.filter((x) => x !== existing).concat(c);
-    store.save();
-    waker.force();
-    return send(res, 200, { id: c.id, profile: guess });
+    const made = addContinue({ profile: guess, url: b.url, title: b.title, at: b.at });
+    if (made.error) return send(res, 400, { error: made.error });
+    return send(res, 200, { id: made.c.id, profile: guess });
   }
 
   async function api(req, res, url, path) {
@@ -224,7 +255,9 @@ function start(opts = {}) {
       if (!TIME_RE.test(b.time || '')) return send(res, 400, { error: 'Time must be HH:MM (24h)' });
       if (!targets) return send(res, 400, { error: 'Pick at least one account' });
       if (badChoice(b)) return send(res, 400, { error: badChoice(b) });
-      const sc = { id: store.rid(), time: b.time, profiles: targets, enabled: true, model: pick(MODELS, b.model) || undefined, effort: pick(EFFORTS, b.effort) || undefined };
+      const message = b.message === undefined ? undefined : cleanMessage(b.message);
+      if (b.message !== undefined && !message) return send(res, 400, { error: 'Message cannot be empty (2000 characters max)' });
+      const sc = { id: store.rid(), time: b.time, profiles: targets, enabled: true, message, model: pick(MODELS, b.model) || undefined, effort: pick(EFFORTS, b.effort) || undefined };
       d.schedules.push(sc);
       scheduler.markPast(sc);
       store.save();
@@ -249,6 +282,11 @@ function start(opts = {}) {
         if ('profiles' in b) { const t = resolveTargets(b.profiles); if (!t) return send(res, 400, { error: 'Pick at least one account' }); sc.profiles = t; }
         if ('enabled' in b) sc.enabled = !!b.enabled;
         if (badChoice(b)) return send(res, 400, { error: badChoice(b) });
+        if ('message' in b) {
+          const mm = cleanMessage(b.message);
+          if (!mm) return send(res, 400, { error: 'Message cannot be empty (2000 characters max)' });
+          sc.message = mm;
+        }
         if (b.model !== undefined) sc.model = pick(MODELS, b.model);
         if (b.effort !== undefined) sc.effort = pick(EFFORTS, b.effort);
         d.schedules[i] = sc;
@@ -277,6 +315,27 @@ function start(opts = {}) {
         d.settings.effort = v;
       }
       store.save();
+      return send(res, 200, buildState());
+    }
+
+    if (path === '/api/continues' && m === 'POST') {
+      const b = await readBody(req);
+      const now = Date.now();
+      if (!visibleProfiles().some((p) => p.dir === b.profile)) return send(res, 400, { error: 'Unknown account' });
+      const av = d.avail[b.profile];
+      const limited = !!av && av.canSend === false;
+      let at = Number(b.at);
+      if (!b.at) {
+        if (!limited) return send(res, 400, { error: 'This account is not limited right now' });
+        at = (av.resetAt || av.at + FALLBACK_RESET) + 60e3;
+      }
+      at = Math.max(at, now + 20e3);
+      if (!(at < now + 8 * 24 * 3600e3)) return send(res, 400, { error: 'Pick a time within the next 8 days' });
+      const url = limited && CHAT_RE.test(av.chatUrl || '') ? av.chatUrl : null;
+      let message = b.message === undefined ? (url ? d.settings.continueMessage || 'continue' : d.settings.defaultMessage || 'hi') : cleanMessage(b.message);
+      if (!message) return send(res, 400, { error: 'Invalid message' });
+      const made = addContinue({ profile: b.profile, url, title: url ? av.chatTitle : 'New chat', at, message, auto: true });
+      if (made.error) return send(res, 400, { error: made.error });
       return send(res, 200, buildState());
     }
 
