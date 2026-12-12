@@ -115,7 +115,7 @@ let holdUntil = 0;
 function holdAwake(seconds) {
   if (!isMac || Date.now() + 60e3 < holdUntil) return;
   holdUntil = Date.now() + seconds * 1000;
-  try { spawn('caffeinate', ['-i', '-t', String(seconds)], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch (e) {}
+  try { spawn('caffeinate', ['-dis', '-t', String(seconds)], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch (e) {}
 }
 
 function wakeDisplay() {
