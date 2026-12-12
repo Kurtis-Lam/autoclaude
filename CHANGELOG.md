@@ -1,3 +1,11 @@
+## 2.9.0
+- The Mac now wakes itself for every scheduled send and continue, plugged in or on battery, lid open or closed, runs it, then goes back to sleep. If you were using the Mac during the run it is left awake.
+- No more retries: a failed send stays failed. Removed the automatic resend, the re-send of a stuck message and the re-plan of a continue that was still limited.
+- New "Wake and errors" card in the app: next wake-up, how the last run ended, and every problem (failed or missed sends, wake-up or sleep errors) with its time. Clear errors with one tap.
+- Several accounts are opened in Chrome in order, exactly 1 second apart.
+- Removed the keep-awake and wake settings; the agent no longer holds the Mac awake while idle.
+- Update the laptop: run the installer again on the Mac, then run `autoclaude wake-setup` to allow keeping the Mac awake and putting it to sleep.
+
 ## 2.8.2
 - The app shows its version number and says "Latest version" when it is up to date.
 - When a newer version is out, a pop-up asks you to update before you can keep using the app.
