@@ -7,6 +7,8 @@ const RUN_TIMEOUT = 120e3;
 const CAPTCHA_TIMEOUT = 15 * 60e3;
 const MODELS = ['Haiku', 'Sonnet'];
 const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
+const RETRY_DELAYS = [45e3, 120e3];
+const NO_RETRY = /limit-reached|Not logged in|Human verification|Stopped from the app|Cannot launch Chrome/i;
 const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
 
 class Jobs {
@@ -37,9 +39,10 @@ class Jobs {
       model,
       effort,
       requireEffort: true,
-      closeWindow: false,
+      closeWindow: o.source === 'schedule',
+      attempt: o.attempt || 1,
       source: o.source || 'manual',
-      parallel: o.type === 'check' || o.source === 'schedule' || o.source === 'continue',
+      parallel: o.type === 'check' || o.source === 'continue',
       status: 'queued',
       detail: '',
       createdAt: Date.now(),
@@ -185,7 +188,20 @@ class Jobs {
     this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     if (this.onFinish) this.onFinish(job, ok, now);
     this.store.save();
+    this.maybeRetry(job, ok);
     job.resolve();
+  }
+
+  maybeRetry(job, ok) {
+    if (ok || job.cancelled || job.source !== 'schedule' || job.type !== 'send') return;
+    if (NO_RETRY.test(job.detail || '')) return;
+    const delay = RETRY_DELAYS[job.attempt - 1];
+    if (delay === undefined) return;
+    this.store.log(`[${job.profile}] retry ${job.attempt + 1} of ${RETRY_DELAYS.length + 1} in ${Math.round(delay / 1000)}s`);
+    const t = setTimeout(() => {
+      this.submit({ type: 'send', profile: job.profile, message: job.message, model: job.model, effort: job.effort, source: 'schedule', attempt: job.attempt + 1 });
+    }, delay);
+    if (t.unref) t.unref();
   }
 
   view(j) {
