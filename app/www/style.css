@@ -263,6 +263,6 @@ textarea { min-height: 80px; resize: vertical; }
 .btn.mini .ic { width: 14px; height: 14px; }
 .btn.ok { background: var(--ok-soft); color: var(--ok); }
 .sub.msg { margin-top: 1px; font-style: italic; }
-.card.update { border-color: var(--accent); }
-.update .notes { white-space: pre-line; margin-top: 4px; max-height: 120px; overflow: auto; }
+.overlay.gate { z-index: 25; }
+.gate .notes { white-space: pre-line; margin: 10px 0; max-height: 40vh; overflow: auto; }
 .btn.ver { background: transparent; color: var(--muted); align-self: center; font-weight: 500; }
