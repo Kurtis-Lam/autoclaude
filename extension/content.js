@@ -168,7 +168,7 @@
       const b = selector();
       if (!b) { await sleep(400); continue; }
       go(b);
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 12; i++) {
         await sleep(250);
         if (menuOpen()) return true;
       }
