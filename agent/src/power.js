@@ -9,7 +9,7 @@ const PMSET = '/usr/bin/pmset';
 const WAKE_LEAD = 2 * 60e3;
 const WINDOW_BEFORE = 3 * 60e3;
 const SETTLE = 30e3;
-const WINDOW_MAX = 20 * 60e3;
+const WINDOW_MAX = 60 * 60e3;
 
 function pad(n) { return String(n).padStart(2, '0'); }
 
@@ -185,7 +185,7 @@ class Cycle {
       }
       if (work || this.anyJobs()) this.lastBusy = now;
       for (const j of this.jobs.recent) if (j.finishedAt && j.finishedAt > this.lastBusy) this.lastBusy = j.finishedAt;
-      if (now - this.startedAt > WINDOW_MAX) await this.end(now, 'The run took longer than 20 minutes');
+      if (now - this.startedAt > WINDOW_MAX) await this.end(now, 'The run took longer than 60 minutes');
       else if (!work && !this.anyJobs() && now - this.lastBusy >= SETTLE) await this.end(now);
     } catch (e) {
       this.store.error('Power', 'Unexpected: ' + (e && e.message));
