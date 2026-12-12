@@ -57,6 +57,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const r = await post(s.port, '/ext/continue', { url: msg.url, at: msg.at, profile: s.profile, email: await accountEmail(), title: msg.title });
       if (r.ok && r.profile) await chrome.storage.local.set({ profile: r.profile });
       sendResponse(r);
+    } else if (msg.t === 'reload' && sender.tab) {
+      sendResponse({ ok: true });
+      await chrome.windows.remove(sender.tab.windowId).catch(() => {});
+      setTimeout(() => chrome.runtime.reload(), 200);
     } else if (msg.t === 'close' && sender.tab) {
       if (msg.windowToo) chrome.windows.remove(sender.tab.windowId);
       else chrome.tabs.remove(sender.tab.id);
