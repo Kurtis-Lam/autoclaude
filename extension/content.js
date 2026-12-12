@@ -383,6 +383,13 @@
     if (job && job.reload) return setTimeout(() => location.reload(), 2500);
     if (job && job.error === 'cancelled') return abandon();
     if (!job || job.error) { window.__acRunning = false; try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+    if (job.type === 'reload') {
+      window.__acRunning = false;
+      try { sessionStorage.removeItem(KEY); } catch (e) {}
+      await ask({ t: 'report', status: 'done', detail: 'reloaded' }).catch(() => null);
+      await ask({ t: 'reload' }).catch(() => null);
+      return;
+    }
     beat = setInterval(() => {
       ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
     }, 2000);
