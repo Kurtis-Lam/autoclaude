@@ -18,6 +18,7 @@ process.env.AUTOCLAUDE_CHROME_DIR = chromeDir;
 const T = require('../src/timeutil');
 const { parseReset, limitSnippet } = require('../src/limit');
 const { start } = require('../src/index');
+const { Jobs } = require('../src/jobs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -98,8 +99,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   app.data.conn = {};
   r = await call('/api/check', 'POST', { profiles: 'all' });
-  assert.ok(app.jobs.recent.filter((j) => j.type === 'check' && j.source === 'all').every((j) => !j.parallel));
-  assert.ok(app.jobs.submit({ type: 'check', profile: 'Default', source: 'manual' }).parallel);
+  await sleep(200);
+  const usageBefore = (await call('/api/state')).body.profiles.map((p) => [p.connection, p.usage]);
+  r = await call('/api/reload', 'POST', {});
+  assert.strictEqual(r.body.jobs.length, 2);
+  await sleep(300);
+  assert.ok(r.body.jobs.every((id) => app.jobs.map.get(id).type === 'reload' && app.jobs.map.get(id).status === 'done'));
+  assert.deepStrictEqual((await call('/api/state')).body.profiles.map((p) => [p.connection, p.usage]), usageBefore);
+  const launches = [];
+  const paced = new Jobs({ store: { data: { settings: {}, lastResult: {}, lastSent: {}, avail: {} }, log() {}, save() {} }, launch: (profile) => launches.push({ profile, at: Date.now() }) });
+  const batch = ['a', 'b', 'c'].map((profile) => paced.submit({ type: 'check', profile }));
+  await sleep(2400);
+  assert.strictEqual(launches.length, 3);
+  assert.ok(launches[1].at - launches[0].at >= 990 && launches[2].at - launches[1].at >= 990);
+  batch.forEach((j) => paced.cancel(j.id));
   await sleep(200);
   r = await call('/api/stop', 'POST', { source: 'all' });
   assert.ok(r.body.jobs.every((j) => j.status === 'done' || j.status === 'failed'));
