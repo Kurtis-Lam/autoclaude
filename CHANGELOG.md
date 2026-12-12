@@ -1,3 +1,8 @@
+## 2.9.2
+- Accounts are now sent one at a time: the next Chrome profile only opens after the previous one has finished (or failed), then 1 second later. This stops many Chrome windows loading at once and breaking the model menu.
+- The helper waits longer for the model menu to open before trying another way.
+- Update the laptop: run the installer again on the Mac, then reload the extensions.
+
 ## 2.9.1
 - Fixes "Could not open the model menu" failures: the helper now confirms the menu is open from several signals and tries click, Enter, Space and the arrow key before giving up, and the error now says what the page looked like.
 - Reload the extensions after updating (Reload extensions button).
