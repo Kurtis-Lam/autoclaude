@@ -10,6 +10,8 @@ function limitSnippet(text) {
   return t.slice(Math.max(0, m.index - 40), m.index + 220);
 }
 
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
 function parseReset(text, now, tz) {
   const t = String(text || '').replace(/\s+/g, ' ');
   const out = { resetText: '', resetAt: null };
@@ -19,6 +21,28 @@ function parseReset(text, now, tz) {
     out.resetAt = now + ms;
     out.resetText = rel[0].trim();
     return out;
+  }
+  const wd = t.match(/reset(?:s)?\s+(?:on\s+)?(tomorrow|sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
+  if (wd) {
+    let h = +wd[2];
+    const mi = +(wd[3] || 0);
+    const ap = wd[4].toLowerCase();
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    if (h <= 23 && mi <= 59) {
+      const day = T.parts(now, tz).date;
+      const key = wd[1].toLowerCase();
+      let ahead = 1;
+      if (key !== 'tomorrow') {
+        const today = new Date(day + 'T00:00:00Z').getUTCDay();
+        ahead = (DAYS.indexOf(key) - today + 7) % 7;
+      }
+      let ts = T.zonedEpoch(T.addDays(day, ahead), h, mi, tz);
+      if (ts <= now) ts = T.zonedEpoch(T.addDays(day, ahead + 7), h, mi, tz);
+      out.resetAt = ts;
+      out.resetText = wd[0].replace(/^resets?\s+(on\s+)?/i, '').trim();
+      return out;
+    }
   }
   const abs = t.match(/(?:at|until|after|reset(?:s)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   if (abs) {
