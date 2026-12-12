@@ -25,6 +25,10 @@
   var update = null;
   var updating = null;
   var updateChecked = 0;
+  var updateState = 'checking';
+  var checking = false;
+  var gate = null;
+  var UPDATE_LS = 'ac-required-update';
 
   var IC = {
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M17 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/>',
@@ -201,45 +205,93 @@
     for (var i = 0; i < 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) > Number(y[i]);
     return false;
   }
+  function loadRequiredUpdate() {
+    try {
+      var u = JSON.parse(localStorage.getItem(UPDATE_LS) || 'null');
+      if (u && u.url && BUILD.version && newer(u.version, BUILD.version)) { update = u; updateState = 'outdated'; }
+      else localStorage.removeItem(UPDATE_LS);
+    } catch (e) {}
+  }
+  function setUpdate(u) {
+    update = u;
+    updateState = u ? 'outdated' : 'latest';
+    try {
+      if (u) localStorage.setItem(UPDATE_LS, JSON.stringify(u));
+      else localStorage.removeItem(UPDATE_LS);
+    } catch (e) {}
+  }
   async function checkUpdate(manual) {
     if (!BUILD.repo || !BUILD.version) { if (manual) toast('This build has no GitHub repository set'); return; }
-    if (!manual && Date.now() - updateChecked < 10 * 60e3) return;
+    if (checking || (!manual && Date.now() - updateChecked < 10 * 60e3)) return;
+    checking = true;
     updateChecked = Date.now();
+    if (!update) { updateState = 'checking'; if (view.name === 'home') render(); }
     try {
       var r = await withTimeout(fetch('https://api.github.com/repos/' + BUILD.repo + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } }), 10000);
       if (r.status === 404) throw new Error('No release found. The repository must be public and have a release.');
       if (!r.ok) throw new Error('GitHub answered ' + r.status + '. Try again later.');
       var j = await r.json();
       var version = String(j.tag_name || '').replace(/^v/, '');
-      var apk = (j.assets || []).find(function (x) { return /\.apk$/i.test(x.name); });
-      update = apk && newer(version, BUILD.version) ? { version: version, url: apk.browser_download_url, notes: String(j.body || '').trim() } : null;
-      if (manual && !update) toast('You have the latest version');
-      if (view.name === 'home') render();
-    } catch (e) { if (manual) toast(e.message); }
+      if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('The latest release has no valid version number');
+      if (newer(version, BUILD.version)) {
+        var apk = (j.assets || []).find(function (x) { return /\.apk$/i.test(x.name); });
+        if (!apk) throw new Error('Version ' + version + ' is still being published. Try again shortly.');
+        setUpdate({ version: version, url: apk.browser_download_url, notes: String(j.body || '').trim() });
+      } else {
+        setUpdate(null);
+        if (manual) toast('You have the latest version');
+      }
+    } catch (e) {
+      updateChecked = 0;
+      if (!update) updateState = 'failed';
+      if (manual) toast(e.message === 'timeout' ? 'Could not reach GitHub' : e.message);
+    }
+    checking = false;
+    renderGate();
+    if (view.name === 'home') render();
   }
   async function installUpdate() {
     if (!update || updating !== null) return;
     if (!isNative()) { window.open(update.url); return; }
     var Updater = nativePlugin('Updater');
     var listener;
-    updating = 0; render();
+    updating = 0; renderGate();
     try {
-      listener = await Updater.addListener('progress', function (p) { updating = p.percent; if (view.name === 'home') render(); });
+      listener = await Updater.addListener('progress', function (p) { updating = p.percent; renderGate(); });
       await Updater.install({ url: update.url });
     } catch (e) { toast(e.message || 'Update failed'); }
     if (listener) listener.remove();
     updating = null;
-    if (view.name === 'home') render();
+    renderGate();
   }
-  function updateHTML() {
-    if (!update) return '';
-    return '<div class="card update" data-k="upd"><div class="title">Version ' + esc(update.version) + ' is available</div>' +
-      (update.notes ? '<div class="sub notes">' + esc(update.notes) + '</div>' : '') +
-      '<div class="actions"><button class="btn primary" data-a="update"' + (updating !== null ? ' disabled' : '') + '>' +
-      (updating !== null ? 'Downloading ' + updating + '%' : 'Update') + '</button></div></div>';
+  function renderGate() {
+    if (!update) {
+      if (gate) { gate.remove(); gate = null; $app.inert = false; }
+      return;
+    }
+    if (!gate) {
+      gate = document.createElement('div');
+      gate.className = 'overlay gate';
+      gate.setAttribute('role', 'alertdialog');
+      gate.setAttribute('aria-modal', 'true');
+      gate.setAttribute('aria-label', 'Update required');
+      gate.innerHTML = '<div class="sheet"><h2>Update required</h2><div class="sub" id="g-ver"></div><div class="sub notes" id="g-notes"></div>' +
+        '<button class="btn primary block" data-a="update" id="g-btn"></button></div>';
+      document.body.appendChild(gate);
+      [].forEach.call(document.querySelectorAll('.overlay:not(.gate)'), function (o) { o.remove(); });
+      if (document.activeElement) document.activeElement.blur();
+      $app.inert = true;
+    }
+    gate.querySelector('#g-ver').textContent = 'You have version ' + BUILD.version + '. Install version ' + update.version + ' to keep using AutoClaude.';
+    gate.querySelector('#g-notes').textContent = update.notes;
+    var btn = gate.querySelector('#g-btn');
+    btn.disabled = updating !== null;
+    btn.textContent = updating !== null ? 'Downloading ' + updating + '%' : 'Update now';
   }
   function versionHTML() {
-    return BUILD.version ? '<button class="btn small ver" data-k="ver" data-a="check-update">Version ' + esc(BUILD.version) + ' · Check for updates</button>' : '';
+    if (!BUILD.version) return '';
+    var label = !BUILD.repo ? '' : updateState === 'latest' ? ' · Latest version' : updateState === 'outdated' ? ' · Update required' : updateState === 'failed' ? ' · Could not check, tap to retry' : ' · Checking…';
+    return '<button class="btn small ver" data-k="ver" data-a="check-update">Version ' + esc(BUILD.version) + label + '</button>';
   }
 
   function homeHTML() {
@@ -254,7 +306,7 @@
     var empty = '<div class="card empty" data-k="empty"><div class="devicon" style="margin:0 auto 12px;width:56px;height:56px">' + ic('laptop') + '</div><div class="title">No laptop linked yet</div>' +
       '<ol class="steps"><li>Install the AutoClaude package on your laptop.</li><li>Run <b>autoclaude qr</b> there to show the pairing code.</li><li>Tap <b>Add laptop</b> below and scan it.</li></ol></div>';
     return '<div class="hero"><h1>Auto<span>Claude</span></h1><p>Your laptops and Claude accounts, from your phone.</p></div>' +
-      '<div class="content nonav">' + updateHTML() + (rows ? '<div class="section-title" data-k="t-dev">Laptops <span>' + devices.length + '</span></div>' + rows : empty) +
+      '<div class="content nonav">' + (rows ? '<div class="section-title" data-k="t-dev">Laptops <span>' + devices.length + '</span></div>' + rows : empty) +
       '<button class="btn ' + (rows ? 'tonal' : 'primary') + ' block" data-k="add" data-a="add">' + ic('plus') + 'Add laptop</button>' + versionHTML() + '</div>';
   }
 
@@ -947,7 +999,11 @@
     }, wait);
   }
 
+  window.addEventListener('online', function () { checkUpdate(); });
+
+  loadRequiredUpdate();
   go({ name: 'home' });
+  renderGate();
   hideSplash();
   checkUpdate();
 })();
