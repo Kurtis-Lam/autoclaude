@@ -3,7 +3,6 @@ const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
 const nodePath = require('path');
-const { spawn } = require('child_process');
 const store = require('./store');
 const T = require('./timeutil');
 const chrome = require('./chrome');
@@ -13,7 +12,7 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.6.0';
+const VERSION = '2.9.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -36,8 +35,7 @@ function extensionStamp(dir = EXT_DIR) {
 function start(opts = {}) {
   const d = store.load();
   if (opts.port) d.settings.port = opts.port;
-  Object.assign(d.settings, { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, wakeForSchedule: true, keepAwake: true });
-  d.queue = [];
+  d.settings.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   for (const c of d.continues) if (c.status === 'running') Object.assign(c, { status: 'failed', detail: 'AutoClaude restarted during the send', doneAt: Date.now() });
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
@@ -46,21 +44,11 @@ function start(opts = {}) {
         else jobs.report(job.id, { status: 'done', detail: 'simulated' });
       }, 30)
     : null;
-  const launch = (profile, url) => {
-    power.holdAwake(300);
-    power.wakeDisplay();
-    chrome.launch(profile, url);
-  };
+  const launch = (profile, url) => chrome.launch(profile, url);
   const onFinish = (job, ok, now) => {
     const c = job.continueId && d.continues.find((x) => x.id === job.continueId);
     if (!c) return;
-    c.attempts += 1;
-    if (!ok && job.detail === 'limit-reached' && c.attempts < 3) {
-      const av = d.avail[job.profile];
-      Object.assign(c, { status: 'pending', at: (av.resetAt || now + 30 * 60e3) + 60e3, detail: 'Still limited, rescheduled' });
-    } else {
-      Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
-    }
+    Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
   };
   const visibleProfiles = () => {
     const all = chrome.listProfiles();
@@ -69,6 +57,7 @@ function start(opts = {}) {
   };
   const jobs = new Jobs({ store, launch, sim, onFinish });
   const waker = new power.Waker({ store });
+  const cycle = new power.Cycle({ store, jobs, deps: opts.powerDeps });
   const scheduler = new Scheduler({ store, jobs, listProfiles: visibleProfiles });
 
   function send(res, code, obj, extra) {
@@ -139,6 +128,8 @@ function start(opts = {}) {
       profiles: visibleProfiles().map((p) => profileView(p, now)),
       schedules: d.schedules,
       continues: d.continues,
+      power: Object.assign(waker.view(), cycle.view()),
+      errors: (d.errors || []).slice(0, 20),
       jobs: jobs.recent.slice(0, 30).map((j) => jobs.view(j))
     };
   }
@@ -179,7 +170,7 @@ function start(opts = {}) {
     if (existing && existing.status === 'running') return { error: 'A continue is being sent right now' };
     const c = {
       id: store.rid(), profile, url: url || null, title: String(title || '').slice(0, 120), at: Number(at),
-      status: 'pending', detail: '', attempts: 0, message: message || undefined, auto: !!auto
+      status: 'pending', detail: '', message: message || undefined, auto: !!auto
     };
     d.continues = d.continues.filter((x) => x !== existing).concat(c);
     store.save();
@@ -318,6 +309,12 @@ function start(opts = {}) {
       return send(res, 200, buildState());
     }
 
+    if (path === '/api/errors' && m === 'DELETE') {
+      d.errors = [];
+      store.save();
+      return send(res, 200, buildState());
+    }
+
     if (path === '/api/continues' && m === 'POST') {
       const b = await readBody(req);
       const now = Date.now();
@@ -446,19 +443,21 @@ ${img ? `<img src="${img}" style="width:100%;max-width:480px;height:auto;image-r
     store.log(`Agent ${d.deviceId} listening on ${lanUrls(d.settings.port, d.settings.publicUrl).join(', ') || 'localhost'}:${d.settings.port}`);
   });
 
-  if (process.platform === 'darwin' && d.settings.keepAwake !== false && !opts.noCaffeinate) {
-    try { spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore', detached: true }).unref(); } catch (e) {}
-  }
-
   const tick = () => {
-    try { scheduler.tick(); power.holdIfDue(d, Date.now()); waker.sync(Date.now()).catch(() => {}); }
-    catch (e) { store.log('scheduler error: ' + e.message); }
+    try {
+      scheduler.tick();
+      cycle.tick(Date.now()).catch((e) => store.error('Power', e.message));
+      waker.sync(Date.now()).catch((e) => store.error('Wake-up', e.message));
+    } catch (e) { store.error('Scheduler', e.message); }
   };
+  cycle.startup().catch((e) => store.error('Power', e.message));
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cycle.shutdown(); process.exit(0); });
+  process.on('exit', () => cycle.shutdown());
   const timer = setInterval(tick, 20e3);
   setTimeout(tick, 1500);
   if (!process.env.AUTOCLAUDE_SIM) power.advertise(d.settings.port, d.deviceId);
 
-  return { server, jobs, scheduler, waker, timer, data: d, close: () => { clearInterval(timer); server.close(); } };
+  return { server, jobs, scheduler, waker, cycle, timer, data: d, close: () => { clearInterval(timer); server.close(); } };
 }
 
 module.exports = { start };
