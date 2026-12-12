@@ -8,8 +8,6 @@ const CAPTCHA_TIMEOUT = 15 * 60e3;
 const MODELS = ['Haiku', 'Sonnet'];
 const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
 const LAUNCH_GAP = 1000;
-const RETRY_DELAYS = [45e3, 120e3];
-const NO_RETRY = /limit-reached|Not logged in|Human verification|Stopped from the app|Cannot launch Chrome/i;
 const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
 
 class Jobs {
@@ -22,6 +20,8 @@ class Jobs {
     this.recent = [];
     this.perProfile = new Map();
     this.lastLaunch = 0;
+    this.launchQueue = [];
+    this.pumping = false;
   }
 
   submit(o) {
@@ -40,7 +40,6 @@ class Jobs {
       effort,
       requireEffort: true,
       closeWindow: o.source === 'schedule',
-      attempt: o.attempt || 1,
       source: o.source || 'manual',
       status: 'queued',
       detail: '',
@@ -65,15 +64,27 @@ class Jobs {
     return p;
   }
 
-  async stagger(job) {
-    while (!job.finished) {
-      const wait = this.lastLaunch + LAUNCH_GAP - Date.now();
-      if (wait <= 0) {
+  stagger(job) {
+    return new Promise((ok) => {
+      this.launchQueue.push({ job, ok });
+      this.pump();
+    });
+  }
+
+  async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.launchQueue.length) {
+        const { job, ok } = this.launchQueue.shift();
+        if (job.finished) { ok(false); continue; }
+        const wait = this.lastLaunch + LAUNCH_GAP - Date.now();
+        if (wait > 0) await sleep(wait);
+        if (job.finished) { ok(false); continue; }
         this.lastLaunch = Date.now();
-        return;
+        ok(true);
       }
-      await sleep(wait);
-    }
+    } finally { this.pumping = false; }
   }
 
   isCancelled(id) {
@@ -102,8 +113,7 @@ class Jobs {
     job.status = 'launching';
     job.startedAt = Date.now();
     if (!this.sim) {
-      await this.stagger(job);
-      if (job.finished) return;
+      if (!(await this.stagger(job))) return;
     }
     this.arm(job, 90e3);
     try {
@@ -180,8 +190,8 @@ class Jobs {
     if (job.type !== 'reload') this.record(job, ok, now, data);
     this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     if (this.onFinish) this.onFinish(job, ok, now);
+    if (!ok && !job.cancelled && job.detail !== 'limit-reached' && this.store.error) this.store.error(`${job.source} ${job.type} [${job.profile}]`, job.detail || 'failed');
     this.store.save();
-    this.maybeRetry(job, ok);
     job.resolve();
   }
 
@@ -199,18 +209,6 @@ class Jobs {
       const keep = prev && prev.canSend === false && prev.chatUrl && now < (prev.resetAt || prev.at + 5 * 3600e3) ? { chatUrl: prev.chatUrl, chatTitle: prev.chatTitle } : {};
       d.avail[job.profile] = Object.assign({ canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt }, keep);
     }
-  }
-
-  maybeRetry(job, ok) {
-    if (ok || job.cancelled || job.source !== 'schedule' || job.type !== 'send') return;
-    if (NO_RETRY.test(job.detail || '')) return;
-    const delay = RETRY_DELAYS[job.attempt - 1];
-    if (delay === undefined) return;
-    this.store.log(`[${job.profile}] retry ${job.attempt + 1} of ${RETRY_DELAYS.length + 1} in ${Math.round(delay / 1000)}s`);
-    const t = setTimeout(() => {
-      this.submit({ type: 'send', profile: job.profile, message: job.message, model: job.model, effort: job.effort, source: 'schedule', attempt: job.attempt + 1 });
-    }, delay);
-    if (t.unref) t.unref();
   }
 
   view(j) {
