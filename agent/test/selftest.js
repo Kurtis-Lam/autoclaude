@@ -195,16 +195,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await call('/api/profiles', 'PUT', { profiles: 'all' });
   assert.strictEqual(r.body.profiles.length, 2);
 
-  const gaps = [];
   const stamps = [];
-  const q = new Jobs({ store: { data: { settings: {}, lastResult: {}, lastSent: {}, avail: {} }, log() {}, save() {} }, launch: (profile) => stamps.push({ profile, at: Date.now() }) });
+  const ends = [];
+  const q = new Jobs({
+    store: { data: { settings: {}, lastResult: {}, lastSent: {}, avail: {} }, log() {}, save() {} },
+    launch: (profile) => {
+      stamps.push({ profile, at: Date.now() });
+      const j = q.recent.find((x) => x.profile === profile && !x.finished);
+      setTimeout(() => { ends.push(Date.now()); q.finish(j, true, 'ok'); }, 150);
+    }
+  });
   const five = ['a', 'b', 'c', 'd', 'e'].map((profile) => q.submit({ type: 'send', profile, source: 'schedule' }));
-  await sleep(1500);
+  await sleep(1600);
   q.cancel(five[2].id);
-  await sleep(3000);
+  await sleep(4200);
   assert.deepStrictEqual(stamps.map((x) => x.profile), ['a', 'b', 'd', 'e']);
-  for (let i = 1; i < stamps.length; i++) gaps.push(stamps[i].at - stamps[i - 1].at);
-  assert.ok(gaps.every((g) => g >= 998 && g < 1060), 'gaps ' + gaps);
+  for (let i = 1; i < stamps.length; i++) {
+    assert.ok(stamps[i].at >= ends[i - 1], 'next send started before the previous one finished');
+    const g = stamps[i].at - ends[i - 1];
+    assert.ok(g >= 998 && g < 1060, 'gap ' + g);
+  }
   five.forEach((j) => q.cancel(j.id));
 
   assert.strictEqual(typeof app.jobs.maybeRetry, 'undefined');
