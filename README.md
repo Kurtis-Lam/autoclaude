@@ -124,13 +124,21 @@ Plain HTTP on a home Wi-Fi is not encrypted; the token protects access, not secr
 
 ## 5. Sleeping and waking the Mac
 
-Scheduled sends need the Mac **on and logged in** with Chrome installed. A sleeping Mac runs nothing and answers nothing, so there are three layers:
+On a Mac, AutoClaude does the same thing every time, plugged in or on battery, lid open or closed:
 
-1. **Wake for scheduled sends (macOS, reliable).** The agent asks macOS to wake the Mac 2 minutes before each send time (`pmset schedule wake`, for today and the next two days; it re-plans whenever you change the schedule). It also briefly turns the display on and holds the Mac awake while a send runs. This needs a one-time permission: the installer offers it, or run `autoclaude wake-setup` (asks for your password once; it only allows `pmset schedule wake` and `pmset schedule cancel wake`). Turn it on or off in the app under Settings, Power. `autoclaude wake` lists the planned wake-ups, and the app shows the next one.
-2. **Keep awake while running.** The agent stops idle sleep for as long as it runs (Settings, Power).
-3. **Wake from the phone (best effort, same Wi-Fi only).** When the laptop shows as offline, tap **Wake laptop**. The phone sends a Wake-on-LAN packet and keeps knocking on the agent's port for up to 75 seconds. A MacBook only wakes this way if it is plugged in, **System Settings, Battery (or Energy), Wake for network access** is on, and a Bonjour sleep proxy (Apple TV, HomePod or an Apple router) is on the network, or it is on Ethernet. The agent advertises itself over Bonjour so the sleep proxy knows to wake it. It cannot work over mobile data. For a guaranteed wake, rely on layer 1.
+1. **Wake.** The agent asks macOS to wake the Mac 2 minutes before every scheduled send and every scheduled continue (`pmset schedule wake`, for today and the next two days; it re-plans whenever you change something).
+2. **Run.** From 3 minutes before the time until the last send is done, the agent keeps the Mac awake, including with the lid closed (it switches `pmset disablesleep` on for that window only). It runs inside your logged-in session, so a locked screen is fine and no password is typed.
+3. **Sleep.** About 30 seconds after the last send finishes, it turns closed-lid sleep back on and puts the Mac to sleep. It only does that if you did not touch the keyboard or trackpad during the run; if you were using the Mac it is left awake.
 
-**Closed lid.** A scheduled wake with the lid closed and no external display may wake the Mac only in the background, and Chrome needs a window. Leave the lid open (the screen can be locked) or use a clamshell setup with power and a display connected. Test once: close the lid, schedule a send 5 minutes ahead and check.
+There are **no retries**. If a send fails it stays failed. If the wake-up could not be scheduled, the Mac could not be kept awake or put to sleep, or a send was missed, the app shows it under **Wake and errors** (with the time), and `~/.autoclaude/logs/agent.log` has the details.
+
+This needs a one-time permission: the installer offers it, or run `autoclaude wake-setup` (asks for your password once; it only allows `pmset schedule wake`, `pmset schedule cancel wake`, `pmset -a disablesleep 1`, `pmset -a disablesleep 0` and `pmset sleepnow`). Run it again after updating from an older version. `autoclaude wake` lists the planned wake-ups, and the app shows the next one.
+
+The Mac must have been logged in (a locked screen is fine) and Chrome installed. A Mac that is shut down, or sitting at the login window after a restart, cannot run anything. Test once: close the lid, schedule a send 5 minutes ahead and check.
+
+**Wake from the phone (best effort, same Wi-Fi only).** When the laptop shows as offline, tap **Wake laptop**. The phone sends a Wake-on-LAN packet and keeps knocking on the agent's port for up to 75 seconds. A MacBook only wakes this way if it is plugged in, **System Settings, Battery (or Energy), Wake for network access** is on, and a Bonjour sleep proxy (Apple TV, HomePod or an Apple router) is on the network, or it is on Ethernet. The agent advertises itself over Bonjour so the sleep proxy knows to wake it. It cannot work over mobile data.
+
+**Launch spacing.** When one action starts several accounts, the Chrome profiles are opened in order, exactly 1 second apart.
 
 **Windows:** Settings, System, Power, set "When plugged in, put my device to sleep after" to **Never**. Wake scheduling is macOS only.
 
