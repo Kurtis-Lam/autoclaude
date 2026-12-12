@@ -305,14 +305,14 @@
     before = userCount();
     clicked = true;
     let how = '';
-    const attempt = async (preferEnter) => {
+    const attempt = async () => {
       let btn = null;
       for (let i = 0; i < 12 && !enabled(btn); i++) {
         btn = sendButton();
         if (!enabled(btn)) await sleep(500);
       }
       const e = composer() || typed;
-      if (enabled(btn) && !preferEnter) { btn.click(); how = 'clicked the send button'; }
+      if (enabled(btn)) { btn.click(); how = 'clicked the send button'; }
       else { pressEnter(e); how = enabled(btn) ? 'pressed Enter' : 'pressed Enter (send button ' + (btn ? 'stayed disabled' : 'not found') + ')'; }
     };
     let blocked = null;
@@ -322,16 +322,8 @@
       return !!blocked;
     }, secs);
 
-    await attempt(false);
-    let sent = await confirmSent(15);
-    if (!sent && !blocked) {
-      const cur = composer();
-      if (cur && boxText(cur).indexOf(job.message.slice(0, 20)) >= 0) {
-        await report('progress', 'retrying send');
-        await attempt(true);
-      }
-      sent = await confirmSent(20);
-    }
+    await attempt();
+    const sent = await confirmSent(35);
     if (blocked) { clicked = false; return finish(false, 'limit-reached', { text: blocked }); }
     if (!sent) { clicked = false; return finish(false, 'Message not confirmed as sent (the chat did not open; ' + how + ')'); }
     await sleep(4000);
