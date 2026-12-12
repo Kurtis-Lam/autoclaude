@@ -41,6 +41,9 @@
     up: '<polyline points="18 15 12 9 6 15"/>',
     down: '<polyline points="6 9 12 15 18 9"/>',
     grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
+    play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    bolt: '<polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/>',
+    star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/>',
     qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>'
   };
   function ic(n) { return '<span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg></span>'; }
@@ -223,12 +226,57 @@
 
   var MODELS = ['Haiku', 'Sonnet'];
   var EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
-  function optsHTML(list, cur) {
-    return list.map(function (x) { return '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
-  }
   function defaults(s) {
     var st = (s && s.settings) || {};
     return { model: st.model || MODELS[0], effort: st.effort || EFFORTS[0] };
+  }
+
+  function bars(n, total) {
+    var h = '';
+    for (var i = 1; i <= total; i++) h += '<i' + (i <= n ? ' class="a"' : '') + '></i>';
+    return '<span class="lv" aria-hidden="true">' + h + '</span>';
+  }
+  function chipsHTML(id, list, cur, kind) {
+    return '<div class="chips ' + kind + '" role="radiogroup" id="' + id + '" data-v="' + esc(cur) + '">' + list.map(function (x, i) {
+      var on = x === cur;
+      return '<button type="button" class="chip' + (on ? ' on' : '') + '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '" data-v="' + esc(x) + '">' +
+        (kind === 'model' ? ic(x === 'Haiku' ? 'bolt' : 'star') : bars(i + 1, list.length)) + '<span>' + esc(x) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  function chipVal(o, id) { return o.querySelector('#' + id).getAttribute('data-v'); }
+  function wireChips(o) {
+    o.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('.chip');
+      if (!b) return;
+      var g = b.parentNode;
+      [].forEach.call(g.children, function (c) { var on = c === b; c.classList.toggle('on', on); c.setAttribute('aria-checked', on ? 'true' : 'false'); });
+      g.setAttribute('data-v', b.dataset.v);
+    });
+  }
+  function tileHTML(d, p, checked, cls) {
+    return '<label class="tile"><input type="checkbox" class="' + cls + '" value="' + esc(p.dir) + '"' + (checked ? ' checked' : '') + '>' + avatarHTML(d, p) +
+      '<span class="grow"><span class="title ellipsis" style="display:block">' + esc(p.name) + '</span><span class="sub ellipsis" style="display:block">' + esc(p.email || p.dir) + '</span></span>' +
+      '<span class="cbx" aria-hidden="true">' + ic('check') + '</span></label>';
+  }
+  function wireAll(o, boxes, onChange) {
+    var btn = o.querySelector('.sel-all'), count = o.querySelector('.sel-count');
+    var sync = function () {
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      count.textContent = n + ' of ' + boxes.length + ' selected';
+      btn.textContent = n === boxes.length ? 'Select none' : 'Select all';
+      if (onChange) onChange(n);
+    };
+    boxes.forEach(function (b) { b.addEventListener('change', sync); });
+    btn.onclick = function () {
+      var all = boxes.every(function (b) { return b.checked; });
+      boxes.forEach(function (b) { b.checked = !all; });
+      sync();
+    };
+    sync();
+  }
+  function pendingFor(s, p) {
+    var u = p.limitUrl || '';
+    return s.continues.find(function (c) { return c.profile === p.dir && (c.status === 'pending' || c.status === 'running') && (c.url || '') === u; });
   }
 
   var OUTDATED = 'The laptop agent and this app are different versions. Run the installer again on the laptop.';
@@ -250,10 +298,16 @@
   }
   function activeJobs(s) { return s.jobs.filter(function (j) { return j.status !== 'done' && j.status !== 'failed'; }); }
 
-  function usageHTML(p, now) {
+  function usageHTML(p, s) {
     if (p.connection !== 'connected' || !p.usage) return '';
-    var text = p.usage === 'available' ? 'Available' : 'Limit Reached' + (p.resetAt ? ', resets ' + rel(p.resetAt, now) : '');
-    return '<div class="state"><div class="' + (p.usage === 'limited' ? 'badtxt' : '') + '">' + text + '</div></div>';
+    if (p.usage === 'available') return '<div class="state"><div>Available</div></div>';
+    var text = 'Limit Reached' + (p.resetAt ? ', resets ' + rel(p.resetAt, s.now) : '');
+    var pend = pendingFor(s, p);
+    var btn = pend
+      ? '<button class="btn mini ok" data-a="cont-cancel" data-c="' + esc(pend.id) + '" aria-label="Cancel auto-continue">' + ic('check') + 'Continue ' + esc(clock(pend.at, s.tz, true)) + '</button>'
+      : '<button class="btn mini tonal" data-a="auto-cont" data-p="' + esc(p.dir) + '">' + ic('play') + 'Auto-continue</button>';
+    return '<div class="state"><div class="limrow"><span class="badtxt">' + esc(text) + '</span>' + btn + '</div>' +
+      (p.limitTitle ? '<div class="sub ellipsis">Chat: ' + esc(p.limitTitle) + '</div>' : '') + '</div>';
   }
 
   function accountsHTML(d, s) {
@@ -293,7 +347,7 @@
       out += '<div class="card acct" data-k="a:' + esc(p.dir) + '"><div class="line">' + avatarHTML(d, p) +
         '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
         '<span class="pill ' + c[0] + '"' + (p.error ? ' data-a="why" data-p="' + esc(p.dir) + '"' : '') + '>' + c[1] + '</span></div>' +
-        usageHTML(p, s.now) +
+        usageHTML(p, s) +
         (captcha ? '<div class="state"><div class="badtxt">Finish the verification in Chrome</div></div>' : '') +
         '<div class="actions">' + btn('check', '', 'usage', 'Check usage') + btn('send', 'primary', 'send', 'Send message') + '</div></div>';
     });
@@ -302,8 +356,10 @@
 
   function scheduleHTML(s) {
     var rows = s.schedules.slice().sort(function (a, b) { return a.time < b.time ? -1 : 1; }).map(function (x) {
-      var who = x.profiles === 'all' ? 'All accounts' : x.profiles.map(function (p) { return name(s, p); }).join(', ');
-      return '<div class="card" data-k="s:' + esc(x.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(x.time) + '</div><div class="sub">' + esc(who) + ' · ' + esc(x.model || defaults(s).model) + ', ' + esc(x.effort || defaults(s).effort) + ' effort</div></div>' +
+      var everyone = x.profiles === 'all' || (s.profiles.length > 1 && s.profiles.every(function (p) { return x.profiles.indexOf(p.dir) >= 0; }));
+      var who = everyone ? 'All accounts' : x.profiles.map(function (p) { return name(s, p); }).join(', ');
+      return '<div class="card" data-k="s:' + esc(x.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(x.time) + '</div><div class="sub">' + esc(who) + ' · ' + esc(x.model || defaults(s).model) + ', ' + esc(x.effort || defaults(s).effort) + ' effort</div>' +
+        '<div class="sub ellipsis msg">\u201c' + esc(x.message || (s.settings && s.settings.message) || 'hi') + '\u201d</div></div>' +
         '<label class="switch"><input type="checkbox" data-a="sched-toggle" data-s="' + x.id + '"' + (x.enabled ? ' checked' : '') + ' aria-label="Enabled"><span></span></label></div>' +
         '<div class="actions end"><button class="btn small" data-a="sched-edit" data-s="' + x.id + '">' + ic('edit') + 'Edit</button><button class="btn small danger" data-a="sched-del" data-s="' + x.id + '">' + ic('trash') + 'Delete</button></div></div>';
     }).join('');
@@ -315,7 +371,7 @@
   function continuesHTML(s) {
     var rows = s.continues.slice().sort(function (a, b) { return a.at - b.at; }).map(function (c) {
       var st = CSTAT[c.status];
-      return '<div class="card" data-k="c:' + esc(c.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(clock(c.at, s.tz, true)) + '</div><div class="sub ellipsis">' + esc(name(s, c.profile)) + (c.title ? ' · ' + esc(c.title) : '') + '</div></div>' +
+      return '<div class="card" data-k="c:' + esc(c.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(clock(c.at, s.tz, true)) + '</div><div class="sub ellipsis">' + esc(name(s, c.profile)) + (c.title ? ' · ' + esc(c.title) : '') + (c.message && c.message !== 'continue' ? ' · \u201c' + esc(c.message) + '\u201d' : '') + '</div></div>' +
         '<span class="pill ' + st[0] + '">' + st[1] + '</span></div>' + (c.detail ? '<div class="hint">' + esc(c.detail) + '</div>' : '') +
         '<div class="actions end"><button class="btn small danger" data-a="cont-del" data-c="' + esc(c.id) + '">' + ic('trash') + (c.status === 'pending' || c.status === 'running' ? 'Cancel' : 'Clear') + '</button></div></div>';
     }).join('');
@@ -517,17 +573,18 @@
     var s = cache[view.id];
     var df = defaults(s);
     var o = sheet('<h2>Message ' + esc(name(s, p)) + '</h2><textarea id="m-text">hi</textarea>' +
-      '<label class="f">Model</label><select id="m-model">' + optsHTML(MODELS, df.model) + '</select>' +
-      '<label class="f">Effort</label><select id="m-effort">' + optsHTML(EFFORTS, df.effort) + '</select>' +
+      '<label class="f">Model</label>' + chipsHTML('m-model', MODELS, df.model, 'model') +
+      '<label class="f">Effort</label>' + chipsHTML('m-effort', EFFORTS, df.effort, 'effort') +
       '<div class="actions"><button class="btn" id="m-x">Cancel</button><button class="btn primary" id="m-go">' + ic('send') + 'Send</button></div><div class="err" id="m-err"></div>');
+    wireChips(o);
     o.querySelector('#m-x').onclick = function () { o.remove(); };
     o.querySelector('#m-go').onclick = async function () {
       try {
         await api(dev(view.id), '/api/send', 'POST', {
           profiles: [p],
           message: o.querySelector('#m-text').value,
-          model: o.querySelector('#m-model').value,
-          effort: o.querySelector('#m-effort').value
+          model: chipVal(o, 'm-model'),
+          effort: chipVal(o, 'm-effort')
         });
         o.remove(); toast('Queued'); await refresh(); schedulePoll();
       } catch (e) { o.querySelector('#m-err').textContent = e.message; }
@@ -536,20 +593,26 @@
 
   function schedSheet(sc) {
     var s = cache[view.id];
+    var d = dev(view.id);
     var sel = !sc ? [] : sc.profiles === 'all' ? s.profiles.map(function (p) { return p.dir; }) : sc.profiles;
-    var boxes = sortedProfiles(dev(view.id), s).map(function (p) {
-      return '<label class="check"><input type="checkbox" class="sp" value="' + esc(p.dir) + '"' + (sel.indexOf(p.dir) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
-    }).join('');
+    var tiles = sortedProfiles(d, s).map(function (p) { return tileHTML(d, p, sel.indexOf(p.dir) >= 0, 'sp'); }).join('');
     var df = defaults(s);
     var o = sheet('<h2>' + (sc ? 'Edit send time' : 'New send time') + '</h2><label class="f">Time (' + esc(s.tz) + ', daily)</label><input type="time" id="s-time" value="' + (sc ? sc.time : '09:00') + '">' +
-      '<label class="f">Accounts</label>' + boxes +
-      '<label class="f">Model</label><select id="s-model">' + optsHTML(MODELS, (sc && sc.model) || df.model) + '</select>' +
-      '<label class="f">Effort</label><select id="s-effort">' + optsHTML(EFFORTS, (sc && sc.effort) || df.effort) + '</select>' +
+      '<label class="f">Accounts</label><div class="toolbar"><span class="sub sel-count"></span><button type="button" class="btn small tonal sel-all">Select all</button></div>' +
+      '<div class="pick">' + tiles + '</div>' +
+      '<label class="f">Message</label><textarea id="s-msg" maxlength="2000" placeholder="hi">' + esc((sc && sc.message) || (s.settings && s.settings.message) || 'hi') + '</textarea>' +
+      '<label class="f">Model</label>' + chipsHTML('s-model', MODELS, (sc && sc.model) || df.model, 'model') +
+      '<label class="f">Effort</label>' + chipsHTML('s-effort', EFFORTS, (sc && sc.effort) || df.effort, 'effort') +
       '<div class="actions"><button class="btn" id="s-x">Cancel</button><button class="btn primary" id="s-save">Save</button></div><div class="err" id="s-err"></div>');
+    wireChips(o);
+    var boxes = [].slice.call(o.querySelectorAll('.sp'));
+    wireAll(o, boxes, function (n) { o.querySelector('#s-save').disabled = n === 0; });
     o.querySelector('#s-x').onclick = function () { o.remove(); };
     o.querySelector('#s-save').onclick = async function () {
-      var picked = [].slice.call(o.querySelectorAll('.sp')).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-      var body = { time: o.querySelector('#s-time').value, profiles: picked, model: o.querySelector('#s-model').value, effort: o.querySelector('#s-effort').value };
+      var picked = boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      var msg = o.querySelector('#s-msg').value.trim();
+      if (!msg) { o.querySelector('#s-err').textContent = 'Enter the message to send'; return; }
+      var body = { time: o.querySelector('#s-time').value, profiles: picked, message: msg, model: chipVal(o, 's-model'), effort: chipVal(o, 's-effort') };
       try {
         cache[view.id] = await api(dev(view.id), '/api/schedules' + (sc ? '/' + sc.id : ''), sc ? 'PUT' : 'POST', body);
         o.remove(); render();
@@ -564,28 +627,15 @@
     var list = sortedProfiles(d, { profiles: data.profiles || [] });
     if (!list.length) { toast('No Chrome profiles found on this laptop'); return; }
     var rows = list.map(function (p) {
-      var on = first && !data.chosen ? true : p.included;
-      return '<label class="check pick-row"><input type="checkbox" class="pc" value="' + esc(p.dir) + '"' + (on ? ' checked' : '') + '>' + avatarHTML(d, p) +
-        '<span class="grow"><span class="title ellipsis" style="display:block">' + esc(p.name) + '</span><span class="sub ellipsis" style="display:block">' + esc(p.email || p.dir) + '</span></span></label>';
+      return tileHTML(d, p, first && !data.chosen ? true : p.included, 'pc');
     }).join('');
     var o = sheet('<h2>' + (first ? 'Choose accounts to add' : 'Choose accounts') + '</h2>' +
       '<div class="hint" style="margin-top:0">Pick the Chrome profiles AutoClaude should use on this laptop.</div>' +
-      '<div class="toolbar" style="margin-top:12px"><span class="sub" id="pc-count"></span><button class="btn small tonal" id="pc-all">Select all</button></div>' +
+      '<div class="toolbar" style="margin-top:12px"><span class="sub sel-count"></span><button type="button" class="btn small tonal sel-all">Select all</button></div>' +
       '<div class="pick">' + rows + '</div>' +
       '<div class="actions"><button class="btn" id="pc-x">' + (first ? 'Skip' : 'Cancel') + '</button><button class="btn primary" id="pc-save">Save</button></div><div class="err" id="pc-err"></div>');
     var boxes = [].slice.call(o.querySelectorAll('.pc'));
-    var sync = function () {
-      var n = boxes.filter(function (b) { return b.checked; }).length;
-      o.querySelector('#pc-count').textContent = n + ' of ' + boxes.length + ' selected';
-      o.querySelector('#pc-all').textContent = n === boxes.length ? 'Select none' : 'Select all';
-      o.querySelector('#pc-save').disabled = n === 0;
-    };
-    boxes.forEach(function (b) { b.addEventListener('change', sync); });
-    o.querySelector('#pc-all').onclick = function () {
-      var all = boxes.every(function (b) { return b.checked; });
-      boxes.forEach(function (b) { b.checked = !all; });
-      sync();
-    };
+    wireAll(o, boxes, function (n) { o.querySelector('#pc-save').disabled = n === 0; });
     o.querySelector('#pc-x').onclick = function () { o.remove(); };
     o.querySelector('#pc-save').onclick = async function () {
       var picked = boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
@@ -595,7 +645,6 @@
         if (view.name === 'device' && view.id === d.id) render(); else refreshHome();
       } catch (e) { o.querySelector('#pc-err').textContent = e.message; }
     };
-    sync();
   }
 
   document.addEventListener('pointerdown', function (e) {
@@ -703,6 +752,16 @@
         el.disabled = true;
         cache[d.id] = a === 'stop' ? await api(d, '/api/jobs/' + el.dataset.j + '/stop', 'POST') : await api(d, '/api/stop', 'POST', { source: 'all' });
         toast('Stopped'); render();
+      }
+      else if (a === 'auto-cont') {
+        el.disabled = true;
+        cache[d.id] = await api(d, '/api/continues', 'POST', { profile: el.dataset.p });
+        toast('Auto-continue scheduled'); render();
+      }
+      else if (a === 'cont-cancel') {
+        el.disabled = true;
+        cache[d.id] = await api(d, '/api/continues/' + el.dataset.c, 'DELETE');
+        toast('Auto-continue cancelled'); render();
       }
       else if (a === 'cont-del') {
         el.disabled = true;
