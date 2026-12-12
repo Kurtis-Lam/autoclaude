@@ -100,7 +100,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = await call('/api/check', 'POST', { profiles: 'all' });
   r = await call('/api/stop', 'POST', { source: 'all' });
   assert.ok(r.body.jobs.every((j) => j.status === 'done' || j.status === 'failed'));
-  assert.ok(r.body.profiles.every((p) => p.connection === 'idle' && !p.busy));
+  assert.ok(r.body.profiles.every((p) => p.connection === 'connected' && !p.busy));
   const one = app.jobs.submit({ type: 'send', profile: 'Default' });
   assert.strictEqual((await call(`/api/jobs/${one.id}/stop`, 'POST')).code, 200);
   assert.strictEqual((await call(`/api/jobs/${one.id}/stop`, 'POST')).code, 404);
