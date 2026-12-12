@@ -30,7 +30,7 @@ class Scheduler {
       if (now < t) continue;
       d.fired[key] = true;
       if (now - t > GRACE) {
-        this.store.log(`Skipped ${sc.time} send: the computer was off or asleep`);
+        this.store.error('Schedule ' + sc.time, 'Missed: the Mac was off or asleep at that time');
         continue;
       }
       for (const p of this.listProfiles()) {
@@ -41,6 +41,7 @@ class Scheduler {
       if (c.status !== 'pending' || now < c.at) continue;
       if (now - c.at > GRACE) {
         Object.assign(c, { status: 'failed', detail: 'Missed: the computer was off or asleep', doneAt: now });
+        this.store.error('Continue', 'Missed: the Mac was off or asleep at that time');
         continue;
       }
       c.status = 'running';
