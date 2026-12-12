@@ -21,6 +21,10 @@
   var avBad = {};
   var flash = null;
   var EASE = 'cubic-bezier(.2,.8,.2,1)';
+  var BUILD = window.AC_BUILD || {};
+  var update = null;
+  var updating = null;
+  var updateChecked = 0;
 
   var IC = {
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M17 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/>',
@@ -192,6 +196,52 @@
     o.querySelector('#c-ok').onclick = function () { o.remove(); fn(); };
   }
 
+  function newer(a, b) {
+    var x = String(a).split('.'), y = String(b).split('.');
+    for (var i = 0; i < 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) > Number(y[i]);
+    return false;
+  }
+  async function checkUpdate(manual) {
+    if (!BUILD.repo || !BUILD.version) { if (manual) toast('This build has no GitHub repository set'); return; }
+    if (!manual && Date.now() - updateChecked < 10 * 60e3) return;
+    updateChecked = Date.now();
+    try {
+      var r = await withTimeout(fetch('https://api.github.com/repos/' + BUILD.repo + '/releases/latest', { headers: { Accept: 'application/vnd.github+json' } }), 10000);
+      if (r.status === 404) throw new Error('No release found. The repository must be public and have a release.');
+      if (!r.ok) throw new Error('GitHub answered ' + r.status + '. Try again later.');
+      var j = await r.json();
+      var version = String(j.tag_name || '').replace(/^v/, '');
+      var apk = (j.assets || []).find(function (x) { return /\.apk$/i.test(x.name); });
+      update = apk && newer(version, BUILD.version) ? { version: version, url: apk.browser_download_url, notes: String(j.body || '').trim() } : null;
+      if (manual && !update) toast('You have the latest version');
+      if (view.name === 'home') render();
+    } catch (e) { if (manual) toast(e.message); }
+  }
+  async function installUpdate() {
+    if (!update || updating !== null) return;
+    if (!isNative()) { window.open(update.url); return; }
+    var Updater = nativePlugin('Updater');
+    var listener;
+    updating = 0; render();
+    try {
+      listener = await Updater.addListener('progress', function (p) { updating = p.percent; if (view.name === 'home') render(); });
+      await Updater.install({ url: update.url });
+    } catch (e) { toast(e.message || 'Update failed'); }
+    if (listener) listener.remove();
+    updating = null;
+    if (view.name === 'home') render();
+  }
+  function updateHTML() {
+    if (!update) return '';
+    return '<div class="card update" data-k="upd"><div class="title">Version ' + esc(update.version) + ' is available</div>' +
+      (update.notes ? '<div class="sub notes">' + esc(update.notes) + '</div>' : '') +
+      '<div class="actions"><button class="btn primary" data-a="update"' + (updating !== null ? ' disabled' : '') + '>' +
+      (updating !== null ? 'Downloading ' + updating + '%' : 'Update') + '</button></div></div>';
+  }
+  function versionHTML() {
+    return BUILD.version ? '<button class="btn small ver" data-k="ver" data-a="check-update">Version ' + esc(BUILD.version) + ' · Check for updates</button>' : '';
+  }
+
   function homeHTML() {
     var rows = devices.map(function (d) {
       var on = online[d.id];
@@ -204,8 +254,8 @@
     var empty = '<div class="card empty" data-k="empty"><div class="devicon" style="margin:0 auto 12px;width:56px;height:56px">' + ic('laptop') + '</div><div class="title">No laptop linked yet</div>' +
       '<ol class="steps"><li>Install the AutoClaude package on your laptop.</li><li>Run <b>autoclaude qr</b> there to show the pairing code.</li><li>Tap <b>Add laptop</b> below and scan it.</li></ol></div>';
     return '<div class="hero"><h1>Auto<span>Claude</span></h1><p>Your laptops and Claude accounts, from your phone.</p></div>' +
-      '<div class="content nonav">' + (rows ? '<div class="section-title" data-k="t-dev">Laptops <span>' + devices.length + '</span></div>' + rows : empty) +
-      '<button class="btn ' + (rows ? 'tonal' : 'primary') + ' block" data-k="add" data-a="add">' + ic('plus') + 'Add laptop</button></div>';
+      '<div class="content nonav">' + updateHTML() + (rows ? '<div class="section-title" data-k="t-dev">Laptops <span>' + devices.length + '</span></div>' + rows : empty) +
+      '<button class="btn ' + (rows ? 'tonal' : 'primary') + ' block" data-k="add" data-a="add">' + ic('plus') + 'Add laptop</button>' + versionHTML() + '</div>';
   }
 
   function deviceHTML() {
@@ -569,7 +619,7 @@
     var an = $app.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(' + (v.name === 'home' ? 22 : -22) + 'px)' }], { duration: 150, easing: 'ease-in', fill: 'forwards' });
     an.onfinish = function () { swap(); an.cancel(); leaving = false; };
   }
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { if (view.name === 'device') refresh(); else refreshHome(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); if (view.name === 'device') refresh(); else refreshHome(); } });
 
   function pairSheet() {
     var o = sheet('<h2>Add a laptop</h2><button class="btn primary block" id="p-scan">' + ic('qr') + 'Scan QR code</button>' +
@@ -813,6 +863,8 @@
     var d = view.name === 'device' ? dev(view.id) : null;
     try {
       if (a === 'add') pairSheet();
+      else if (a === 'update') await installUpdate();
+      else if (a === 'check-update') await checkUpdate(true);
       else if (a === 'open') go({ name: 'device', id: el.dataset.id });
       else if (a === 'home') go({ name: 'home' });
       else if (a === 'reload') { toast('Refreshing'); var spin = el.querySelector('.ic'); if (spin) spin.classList.add('spin1'); if (d) online[d.id] = undefined; refresh(); }
@@ -897,4 +949,5 @@
 
   go({ name: 'home' });
   hideSplash();
+  checkUpdate();
 })();
