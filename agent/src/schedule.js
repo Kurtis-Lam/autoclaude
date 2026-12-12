@@ -34,7 +34,7 @@ class Scheduler {
         continue;
       }
       for (const p of this.listProfiles()) {
-        if (sc.profiles === 'all' || sc.profiles.includes(p.dir)) this.jobs.submit({ type: 'send', profile: p.dir, model: sc.model, effort: sc.effort, source: 'schedule' });
+        if (sc.profiles === 'all' || sc.profiles.includes(p.dir)) this.jobs.submit({ type: 'send', profile: p.dir, model: sc.model, effort: sc.effort, message: sc.message, source: 'schedule' });
       }
     }
     for (const c of d.continues) {
@@ -44,7 +44,7 @@ class Scheduler {
         continue;
       }
       c.status = 'running';
-      this.jobs.submit({ type: 'send', profile: c.profile, message: 'continue', url: c.url, continueId: c.id, source: 'continue' });
+      this.jobs.submit({ type: 'send', profile: c.profile, message: c.message || (c.url ? 'continue' : undefined), url: c.url || undefined, continueId: c.id, source: 'continue' });
     }
     d.continues = d.continues.filter((c) => !c.doneAt || now - c.doneAt < 24 * 3600e3);
     const keepFrom = T.addDays(day, -2);
