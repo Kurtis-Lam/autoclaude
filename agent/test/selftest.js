@@ -19,6 +19,8 @@ const T = require('../src/timeutil');
 const { parseReset, limitSnippet } = require('../src/limit');
 const { start } = require('../src/index');
 const { Jobs } = require('../src/jobs');
+const { Waker, Cycle, desiredWakes } = require('../src/power');
+const store = require('../src/store');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -35,7 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(limitSnippet("Sorry. You've reached your usage limit until later"));
   assert.strictEqual(limitSnippet('How can I help you today?'), null);
 
-  const app = start({ port: 0, noCaffeinate: true });
+  const app = start({ port: 0 });
   await sleep(200);
   const port = app.server.address().port;
   app.data.settings.port = port;
@@ -111,7 +113,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const batch = ['a', 'b', 'c'].map((profile) => paced.submit({ type: 'check', profile }));
   await sleep(2400);
   assert.strictEqual(launches.length, 3);
-  assert.ok(launches[1].at - launches[0].at >= 990 && launches[2].at - launches[1].at >= 990);
+  assert.ok(launches[1].at - launches[0].at >= 998 && launches[2].at - launches[1].at >= 998);
+  assert.ok(launches[1].at - launches[0].at < 1060 && launches[2].at - launches[1].at < 1060);
   batch.forEach((j) => paced.cancel(j.id));
   await sleep(200);
   r = await call('/api/stop', 'POST', { source: 'all' });
@@ -191,6 +194,95 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual((await call('/api/schedules', 'POST', { time: '11:00', profiles: ['Default'] })).code, 400);
   r = await call('/api/profiles', 'PUT', { profiles: 'all' });
   assert.strictEqual(r.body.profiles.length, 2);
+
+  const gaps = [];
+  const stamps = [];
+  const q = new Jobs({ store: { data: { settings: {}, lastResult: {}, lastSent: {}, avail: {} }, log() {}, save() {} }, launch: (profile) => stamps.push({ profile, at: Date.now() }) });
+  const five = ['a', 'b', 'c', 'd', 'e'].map((profile) => q.submit({ type: 'send', profile, source: 'schedule' }));
+  await sleep(1500);
+  q.cancel(five[2].id);
+  await sleep(3000);
+  assert.deepStrictEqual(stamps.map((x) => x.profile), ['a', 'b', 'd', 'e']);
+  for (let i = 1; i < stamps.length; i++) gaps.push(stamps[i].at - stamps[i - 1].at);
+  assert.ok(gaps.every((g) => g >= 998 && g < 1060), 'gaps ' + gaps);
+  five.forEach((j) => q.cancel(j.id));
+
+  assert.strictEqual(typeof app.jobs.maybeRetry, 'undefined');
+  const before = app.jobs.recent.length;
+  const failing = app.jobs.submit({ type: 'send', profile: 'Default', source: 'schedule' });
+  app.jobs.finish(failing, false, 'Message not confirmed as sent');
+  await sleep(200);
+  assert.strictEqual(app.jobs.recent.length, before + 1);
+  r = await call('/api/state');
+  assert.ok(r.body.errors.some((e) => /Message not confirmed/.test(e.msg)));
+  r = await call('/api/errors', 'DELETE');
+  assert.deepStrictEqual(r.body.errors, []);
+
+  const calls = [];
+  const fakeStore = { data: store.data, log() {}, save() {}, error: (w, m) => calls.push(['error', w, m]) };
+  const when = Date.UTC(2026, 11, 14, 9, 0);
+  const sdata = { settings: { tz: 'UTC' }, schedules: [{ id: 'aa', time: '09:00', enabled: true, profiles: 'all' }], continues: [{ id: 'cc', status: 'pending', at: when + 3600e3 }], fired: {}, wakeEvents: [] };
+  const wakes = desiredWakes(sdata, when - 6 * 3600e3);
+  assert.ok(wakes.includes(when - 120e3) && wakes.includes(when + 3600e3 - 120e3));
+  const wcalls = [];
+  const wk = new Waker({ store: { data: sdata, save() {}, error: (w, m) => wcalls.push(m) }, run: async (a) => { wcalls.push(a.join(' ')); throw new Error('boom'); } });
+  wk.status.supported = true;
+  await wk.sync(when - 6 * 3600e3);
+  const n1 = wcalls.length;
+  assert.ok(n1 > 1 && wk.status.ok === false);
+  await wk.sync(when - 6 * 3600e3 + 20e3);
+  assert.strictEqual(wcalls.length, n1);
+
+  const mk = (idleNow, base) => {
+    const log = [];
+    const jobsFake = { recent: [] };
+    const sd = { settings: { tz: 'UTC' }, schedules: [{ id: 'aa', time: '09:00', enabled: true }], continues: [], fired: {} };
+    let idleVal = base;
+    const c = new Cycle({
+      store: { data: sd, log() {}, save() {}, error: (w, m) => log.push('error:' + m) },
+      jobs: jobsFake,
+      deps: { enabled: true, pmset: async (a) => { log.push('pmset ' + a.join(' ')); }, idle: async () => idleVal, sleepNow: async () => { log.push('sleep'); }, caffeinate: (a) => { log.push('caff'); return { kill() { log.push('kill'); } }; } }
+    });
+    return { c, log, jobsFake, sd, setIdle: (v) => { idleVal = v; } };
+  };
+  let m1 = mk(0, 3600);
+  await m1.c.tick(when - 10 * 60e3);
+  assert.strictEqual(m1.c.active, false);
+  await m1.c.tick(when - 150e3);
+  assert.strictEqual(m1.c.active, true);
+  assert.ok(m1.log.includes('pmset -a disablesleep 1'));
+  m1.sd.fired['2026-12-14|aa'] = true;
+  m1.jobsFake.recent.push({ finished: false, source: 'schedule' });
+  await m1.c.tick(when + 10e3);
+  assert.strictEqual(m1.c.active, true);
+  m1.jobsFake.recent[0].finished = true;
+  m1.jobsFake.recent[0].finishedAt = when + 25e3;
+  await m1.c.tick(when + 30e3);
+  assert.strictEqual(m1.c.active, true);
+  m1.setIdle(3600 + 210);
+  await m1.c.tick(when + 60e3);
+  assert.strictEqual(m1.c.active, false);
+  assert.ok(m1.log.includes('pmset -a disablesleep 0') && m1.log.includes('sleep') && m1.c.last.slept);
+  assert.ok(!m1.log.some((x) => x.startsWith('error')));
+
+  const m2 = mk(0, 3600);
+  await m2.c.tick(when - 150e3);
+  m2.sd.fired['2026-12-14|aa'] = true;
+  m2.setIdle(5);
+  await m2.c.tick(when + 60e3);
+  await m2.c.tick(when + 100e3);
+  assert.strictEqual(m2.c.active, false);
+  assert.ok(m2.log.includes('pmset -a disablesleep 0') && !m2.log.includes('sleep') && !m2.c.last.slept);
+
+  const m3 = mk(0, 3600);
+  m3.c.pmset = async () => { throw new Error('sudo: a password is required'); };
+  m3.c.sleepNow = async () => { throw new Error('nope'); };
+  await m3.c.tick(when - 150e3);
+  m3.sd.fired['2026-12-14|aa'] = true;
+  m3.setIdle(4000);
+  await m3.c.tick(when + 60e3);
+  await m3.c.tick(when + 100e3);
+  assert.ok(m3.log.filter((x) => x.startsWith('error')).length >= 2 && m3.c.active === false);
 
   app.close();
   console.log('selftest OK');
