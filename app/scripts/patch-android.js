@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const icons = require('./make-icons');
+const { execFileSync } = require('child_process');
 
 const runtimeSrc = path.join(root, 'node_modules', '@capacitor', 'core', 'dist', 'capacitor.js');
 if (!fs.existsSync(runtimeSrc)) { console.error('Run "npm install" first (@capacitor/core is missing)'); process.exit(1); }
@@ -15,11 +16,53 @@ if (!x.includes('usesCleartextTraffic')) x = x.replace('<application', '<applica
 if (!x.includes('com.google.mlkit.vision.DEPENDENCIES')) {
   x = x.replace('</application>', '    <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui"/>\n    </application>');
 }
-for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET']) {
+for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES']) {
   if (!x.includes(p)) x = x.replace('</manifest>', `    <uses-permission android:name="${p}" />\n</manifest>`);
 }
 fs.writeFileSync(manifest, x);
 console.log('AndroidManifest patched');
+
+const version = (process.env.AC_VERSION || fs.readFileSync(path.join(root, '..', 'VERSION'), 'utf8')).trim();
+const parts = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
+if (!parts) { console.error('VERSION must look like 1.2.3'); process.exit(1); }
+const code = Number(parts[1]) * 1000000 + Number(parts[2]) * 1000 + Number(parts[3]);
+
+let repo = process.env.GITHUB_REPOSITORY || '';
+if (!repo) {
+  try {
+    const remote = execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    const found = remote.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/);
+    if (found) repo = found[1];
+  } catch (e) {}
+}
+fs.writeFileSync(path.join(root, 'www', 'build-info.js'), `window.AC_BUILD = ${JSON.stringify({ version, repo })};\n`);
+
+const gradleFile = path.join(root, 'android', 'app', 'build.gradle');
+let gradle = fs.readFileSync(gradleFile, 'utf8')
+  .replace(/versionCode\s+\d+/, `versionCode ${code}`)
+  .replace(/versionName\s+"[^"]*"/, `versionName "${version}"`);
+if (!gradle.includes('AC_KEYSTORE')) {
+  gradle += `
+android {
+    signingConfigs {
+        debug {
+            if (System.getenv("AC_KEYSTORE")) {
+                storeFile file(System.getenv("AC_KEYSTORE"))
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+}
+`;
+}
+fs.writeFileSync(gradleFile, gradle);
+
+const javaDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'app', 'autoclaude', 'remote');
+fs.mkdirSync(javaDir, { recursive: true });
+for (const f of ['MainActivity.java', 'UpdaterPlugin.java']) fs.copyFileSync(path.join(root, 'native', f), path.join(javaDir, f));
+console.log(`Version ${version} (${code}), updates from ${repo || 'nowhere (no GitHub remote)'}`);
 
 const res = path.join(root, 'android', 'app', 'src', 'main', 'res');
 const BRAND = '#D97757';
