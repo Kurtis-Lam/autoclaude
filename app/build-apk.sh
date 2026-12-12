@@ -25,6 +25,6 @@ npm install --no-audit --no-fund
 node scripts/patch-android.js
 npx cap sync android
 (cd android && ./gradlew --stop >/dev/null 2>&1 || true)
-(cd android && ./gradlew -Dorg.gradle.java.home="$JH" assembleDebug)
+(cd android && ./gradlew -Dorg.gradle.java.home="$JH" -I ../gradle-mirror.gradle assembleDebug)
 cp android/app/build/outputs/apk/debug/app-debug.apk ../AutoClaude.apk
 echo "Done: $(cd .. && pwd)/AutoClaude.apk"
