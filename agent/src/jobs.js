@@ -7,6 +7,7 @@ const RUN_TIMEOUT = 120e3;
 const CAPTCHA_TIMEOUT = 15 * 60e3;
 const MODELS = ['Haiku', 'Sonnet'];
 const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
+const LAUNCH_GAP = 1000;
 const RETRY_DELAYS = [45e3, 120e3];
 const NO_RETRY = /limit-reached|Not logged in|Human verification|Stopped from the app|Cannot launch Chrome/i;
 const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
@@ -19,10 +20,8 @@ class Jobs {
     this.sim = sim || null;
     this.map = new Map();
     this.recent = [];
-    this.chain = Promise.resolve();
-    this.checkChain = Promise.resolve();
     this.perProfile = new Map();
-    this.nextLaunch = 0;
+    this.lastLaunch = 0;
   }
 
   submit(o) {
@@ -31,7 +30,7 @@ class Jobs {
     const effort = pick(EFFORTS, o.effort) || pick(EFFORTS, st.effort) || EFFORTS[0];
     const job = {
       id: crypto.randomBytes(12).toString('hex'),
-      type: o.type === 'check' ? 'check' : 'send',
+      type: o.type === 'check' || o.type === 'reload' ? o.type : 'send',
       profile: o.profile,
       message: o.message || st.defaultMessage || 'hi',
       selectModel: !o.url,
@@ -43,7 +42,6 @@ class Jobs {
       closeWindow: o.source === 'schedule',
       attempt: o.attempt || 1,
       source: o.source || 'manual',
-      parallel: (o.type === 'check' && o.source !== 'all') || o.source === 'continue',
       status: 'queued',
       detail: '',
       createdAt: Date.now(),
@@ -55,9 +53,7 @@ class Jobs {
     this.map.set(job.id, job);
     this.recent.unshift(job);
     if (this.recent.length > 30) this.recent.length = 30;
-    if (job.parallel) this.runOn(job);
-    else if (job.type === 'check') this.checkChain = this.checkChain.then(() => this.runOn(job)).catch(() => {});
-    else this.chain = this.chain.then(() => this.runOn(job)).catch(() => {});
+    this.runOn(job);
     return job;
   }
 
@@ -69,11 +65,15 @@ class Jobs {
     return p;
   }
 
-  async stagger() {
-    const now = Date.now();
-    const wait = Math.max(0, this.nextLaunch - now);
-    this.nextLaunch = Math.max(now, this.nextLaunch) + 400;
-    if (wait) await sleep(wait);
+  async stagger(job) {
+    while (!job.finished) {
+      const wait = this.lastLaunch + LAUNCH_GAP - Date.now();
+      if (wait <= 0) {
+        this.lastLaunch = Date.now();
+        return;
+      }
+      await sleep(wait);
+    }
   }
 
   isCancelled(id) {
@@ -101,8 +101,8 @@ class Jobs {
     const base = job.url || 'https://claude.ai/new';
     job.status = 'launching';
     job.startedAt = Date.now();
-    if (job.parallel && !this.sim) {
-      await this.stagger();
+    if (!this.sim) {
+      await this.stagger(job);
       if (job.finished) return;
     }
     this.arm(job, 90e3);
@@ -113,7 +113,7 @@ class Jobs {
       this.finish(job, false, 'Cannot launch Chrome: ' + e.message);
     }
     await job.done;
-    if (!this.sim && !job.cancelled && !job.parallel) await sleep(3000);
+    if (!this.sim && !job.cancelled) await sleep(3000);
   }
 
   arm(job, ms) {
@@ -177,6 +177,16 @@ class Jobs {
     job.finishedAt = now;
     job.status = ok ? 'done' : 'failed';
     job.detail = String(detail || '').slice(0, 300);
+    if (job.type !== 'reload') this.record(job, ok, now, data);
+    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
+    if (this.onFinish) this.onFinish(job, ok, now);
+    this.store.save();
+    this.maybeRetry(job, ok);
+    job.resolve();
+  }
+
+  record(job, ok, now, data) {
+    const d = this.store.data;
     d.lastResult[job.profile] = { at: now, ok, type: job.type, detail: job.detail, source: job.source };
     d.conn = d.conn || {};
     if (!job.cancelled) d.conn[job.profile] = { ok: ok || job.detail === 'limit-reached', at: now, detail: job.detail };
@@ -189,11 +199,6 @@ class Jobs {
       const keep = prev && prev.canSend === false && prev.chatUrl && now < (prev.resetAt || prev.at + 5 * 3600e3) ? { chatUrl: prev.chatUrl, chatTitle: prev.chatTitle } : {};
       d.avail[job.profile] = Object.assign({ canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt }, keep);
     }
-    this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
-    if (this.onFinish) this.onFinish(job, ok, now);
-    this.store.save();
-    this.maybeRetry(job, ok);
-    job.resolve();
   }
 
   maybeRetry(job, ok) {
