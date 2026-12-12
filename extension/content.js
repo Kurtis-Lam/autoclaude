@@ -345,17 +345,23 @@
     await report('progress', 'looking for the limit popup');
     const start = Date.now();
     let hit = null;
+    let composerAt = 0;
+    let noted = 0;
     for (;;) {
-      hit = limitText();
+      hit = limitText() || (window.__acBanner && window.__acBanner());
       if (hit || loggedOut()) break;
-      const waited = Date.now() - start;
-      if (waited >= 15000 || (waited >= 5000 && composer())) break;
+      const now = Date.now();
+      const hidden = document.visibilityState !== 'visible';
+      if (!composerAt && composer()) composerAt = now;
+      if (composerAt && now - composerAt >= (hidden ? 14000 : 7000)) break;
+      if (now - start >= (hidden ? 40000 : 25000)) break;
+      if (hidden && now - noted >= 5000) { noted = now; await report('progress', 'waiting for the page to become visible'); }
       await sleep(250);
     }
     if (hit) await finish(false, 'limit-reached', { text: hit });
     else if (loggedOut()) return finish(false, 'Not logged in to claude.ai in this Chrome profile');
     else if (composer()) await finish(true, 'can-send');
-    else return finish(false, captcha() ? 'Human verification is blocking claude.ai in this Chrome profile' : 'Claude did not load within 15 seconds');
+    else return finish(false, captcha() ? 'Human verification is blocking claude.ai in this Chrome profile' : 'Claude did not load within 25 seconds');
     await closeAfter();
   }
 
