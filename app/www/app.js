@@ -14,6 +14,7 @@
   var reorder = false;
   var dragging = false;
   var sortOpen = false;
+  var SORTS = [['custom', 'Custom'], ['name', 'Name'], ['connected', 'Connected'], ['available', 'Available'], ['limited', 'Limit reached']];
   var shown = '';
   var enterT;
   var leaving = false;
@@ -38,9 +39,7 @@
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>',
     next: '<polyline points="9 18 15 12 9 6"/>',
     check: '<polyline points="20 6 9 17 4 12"/>',
-    up: '<polyline points="18 15 12 9 6 15"/>',
     down: '<polyline points="6 9 12 15 18 9"/>',
-    grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
     play: '<polygon points="6 4 20 12 6 20 6 4"/>',
     bolt: '<polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/>',
     star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/>',
@@ -219,7 +218,7 @@
       '<button class="iconbtn" data-a="reload" aria-label="Refresh">' + ic('refresh') + '</button></div>';
     var body = '';
     if (offlineErr[d.id] || on === false) body += '<div class="card bad" data-k="bad"><div class="title">' + (offlineErr[d.id] === OUTDATED ? 'Update needed' : 'Cannot reach this laptop') + '</div><div class="sub">' + (offlineErr[d.id] === OUTDATED ? OUTDATED : 'It must be awake and on the same Wi-Fi, or reachable through Tailscale.') + '</div></div>';
-    if (s) body += scheduleHTML(s) + continuesHTML(s) + accountsHTML(d, s);
+    if (s) body += scheduleHTML(s) + continuesHTML(s) + controlHTML(s) + accountsHTML(d, s);
     else if (on !== false) body += '<div class="skel"></div><div class="skel"></div>';
     return head + '<div class="content nonav">' + body + '</div>';
   }
@@ -283,17 +282,28 @@
   var CONN = { connected: ['on', 'Connected'], disconnected: ['off', 'Disconnected'], idle: ['', 'Idle'] };
 
   function name(s, dir) { var p = s.profiles.find(function (x) { return x.dir === dir; }); return p ? p.name : dir; }
+  function sortMode(d) { return SORTS.some(function (x) { return x[0] === d.sort; }) ? d.sort : 'custom'; }
+  function byName(a, b) {
+    var x = String(a.name || a.dir).toLowerCase(), y = String(b.name || b.dir).toLowerCase();
+    return x < y ? -1 : x > y ? 1 : a.dir < b.dir ? -1 : 1;
+  }
+  function sortKey(mode, p) {
+    var live = p.connection === 'connected';
+    var limited = live && p.usage === 'limited';
+    var free = live && p.usage === 'available';
+    var reset = limited ? p.resetAt || 8e15 : 0;
+    if (mode === 'connected') return [live ? 0 : p.connection === 'disconnected' ? 2 : 1, 0];
+    if (mode === 'available') return [free ? 0 : limited ? 2 : 1, reset];
+    if (mode === 'limited') return [limited ? 0 : free ? 1 : 2, reset];
+    return [0, 0];
+  }
   function sortedProfiles(d, s) {
+    var mode = sortMode(d);
     var list = s.profiles.slice();
-    if (d.sort === 'name') {
-      return list.sort(function (a, b) {
-        var x = String(a.name || a.dir).toLowerCase(), y = String(b.name || b.dir).toLowerCase();
-        return x < y ? -1 : x > y ? 1 : a.dir < b.dir ? -1 : 1;
-      });
-    }
+    if (mode === 'name') return list.sort(byName);
     var ord = d.order || [];
-    return list.map(function (p, i) { var k = ord.indexOf(p.dir); return { p: p, i: i, k: k < 0 ? 1e6 : k }; })
-      .sort(function (a, b) { return a.k - b.k || a.i - b.i; })
+    return list.map(function (p, i) { var k = ord.indexOf(p.dir); return { p: p, i: i, k: k < 0 ? 1e6 : k, g: sortKey(mode, p) }; })
+      .sort(function (a, b) { return a.g[0] - b.g[0] || a.g[1] - b.g[1] || a.k - b.k || a.i - b.i; })
       .map(function (x) { return x.p; });
   }
   function activeJobs(s) { return s.jobs.filter(function (j) { return j.status !== 'done' && j.status !== 'failed'; }); }
@@ -310,31 +320,40 @@
       (p.limitTitle ? '<div class="sub ellipsis">Chat: ' + esc(p.limitTitle) + '</div>' : '') + '</div>';
   }
 
+  function controlHTML(s) {
+    var running = activeJobs(s).filter(function (j) { return j.source === 'all'; });
+    var seen = {}, failed = [];
+    s.jobs.forEach(function (j) {
+      if (j.type !== 'reload' || seen[j.profile]) return;
+      seen[j.profile] = true;
+      if (j.status === 'failed' && !/Stopped/.test(j.detail || '')) failed.push(name(s, j.profile));
+    });
+    var none = s.profiles.length ? '' : ' disabled';
+    var buttons = running.length
+      ? '<button class="btn stop" data-a="stop-all">' + ic('stop') + 'Stop all (' + running.length + ' left)</button>'
+      : '<button class="btn tonal" data-a="check" data-p="*"' + none + '>' + ic('usage') + 'Check all</button>' +
+        '<button class="btn tonal" data-a="ext-reload"' + none + '>' + ic('refresh') + 'Reload extensions</button>';
+    return '<div class="section-title" data-k="t-ctrl">Control panel</div><div class="card panel" data-k="ctrl"><div class="actions">' + buttons + '</div>' +
+      (failed.length ? '<div class="sub badtxt">Reload failed: ' + esc(failed.join(', ')) + '</div>' : '') + '</div>';
+  }
+
   function accountsHTML(d, s) {
     var active = activeJobs(s);
-    var all = active.some(function (j) { return j.source === 'all'; });
-    var out = '<div class="section-title" data-k="t-acc">Accounts <span>' + s.profiles.length + '</span>' +
-      (all ? '<button class="btn small stop" data-a="stop-all">' + ic('stop') + 'Stop all</button>'
-        : '<button class="btn small tonal" data-a="check" data-p="*">' + ic('refresh') + 'Check all</button>') + '</div>';
+    var out = '<div class="section-title" data-k="t-acc">Accounts <span>' + s.profiles.length + '</span></div>';
     if (!s.profiles.length) out += '<div class="card empty" data-k="acc-empty">No Chrome profiles found on this laptop.</div>';
     var list = sortedProfiles(d, s);
-    var byName = d.sort === 'name';
+    var mode = sortMode(d);
+    if (list.length < 2) reorder = false;
     if (list.length > 1) {
+      var label = SORTS.filter(function (x) { return x[0] === mode; })[0][1];
       out += '<div class="toolbar" data-k="tb"><div class="dd' + (sortOpen ? ' open' : '') + '">' +
-        '<button class="dd-btn" data-a="dd" aria-haspopup="listbox" aria-expanded="' + (sortOpen ? 'true' : 'false') + '"><span class="dd-l">Sort</span><span class="dd-v">' + (byName ? 'Name' : 'Custom') + '</span><span class="chev">' + ic('down') + '</span></button>' +
+        '<button class="dd-btn" data-a="dd" aria-haspopup="listbox" aria-expanded="' + (sortOpen ? 'true' : 'false') + '"><span class="dd-l">Sort</span><span class="dd-v">' + label + '</span><span class="chev">' + ic('down') + '</span></button>' +
         '<div class="dd-menu" role="listbox" aria-label="Sort accounts">' +
-        '<button class="dd-opt' + (byName ? '' : ' on') + '" role="option" aria-selected="' + (byName ? 'false' : 'true') + '" data-a="sort" data-m="custom"><span>Custom</span>' + ic('check') + '</button>' +
-        '<button class="dd-opt' + (byName ? ' on' : '') + '" role="option" aria-selected="' + (byName ? 'true' : 'false') + '" data-a="sort" data-m="name"><span>Name</span>' + ic('check') + '</button></div></div>' +
-        (byName ? '' : '<button class="btn small ' + (reorder ? 'primary' : 'tonal') + '" data-k="rb" data-a="reorder">' + ic(reorder ? 'check' : 'sliders') + (reorder ? 'Done' : 'Reorder') + '</button>') + '</div>';
-    }
-    if (reorder && !byName && list.length > 1) {
-      out += '<div class="rlist">' + list.map(function (p, i) {
-        return '<div class="card rrow" data-k="r:' + esc(p.dir) + '" data-p="' + esc(p.dir) + '"><div class="handle" aria-label="Drag to reorder">' + ic('grip') + '</div>' + avatarHTML(d, p) +
-          '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
-          '<button class="iconbtn" data-a="move" data-d="up" data-p="' + esc(p.dir) + '" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>' + ic('up') + '</button>' +
-          '<button class="iconbtn" data-a="move" data-d="down" data-p="' + esc(p.dir) + '" aria-label="Move down"' + (i === list.length - 1 ? ' disabled' : '') + '>' + ic('down') + '</button></div>';
-      }).join('') + '</div>';
-      return out;
+        SORTS.map(function (x) {
+          var on = x[0] === mode;
+          return '<button class="dd-opt' + (on ? ' on' : '') + '" role="option" aria-selected="' + on + '" data-a="sort" data-m="' + x[0] + '"><span>' + x[1] + '</span>' + ic('check') + '</button>';
+        }).join('') + '</div></div>' +
+        (reorder ? '<button class="btn small primary" data-a="reorder-done">' + ic('check') + 'Done</button>' : '<span class="sub">Hold an account to reorder</span>') + '</div>';
     }
     list.forEach(function (p) {
       var captcha = active.some(function (j) { return j.profile === p.dir && j.status === 'captcha'; });
@@ -344,7 +363,7 @@
         if (j) return '<button class="btn stop" data-a="stop" data-j="' + esc(j.id) + '">' + ic('stop') + 'Stop</button>';
         return '<button class="btn ' + cls + '" data-a="' + type + '" data-p="' + esc(p.dir) + '"' + (p.busy ? ' disabled' : '') + '>' + ic(icon) + label + '</button>';
       };
-      out += '<div class="card acct" data-k="a:' + esc(p.dir) + '"><div class="line">' + avatarHTML(d, p) +
+      out += '<div class="card acct' + (reorder ? ' compact' : '') + '" data-k="a:' + esc(p.dir) + '" data-p="' + esc(p.dir) + '"><div class="line">' + avatarHTML(d, p) +
         '<div class="grow"><div class="title ellipsis">' + esc(p.name) + '</div><div class="sub ellipsis">' + esc(p.email || p.dir) + '</div></div>' +
         '<span class="pill ' + c[0] + '"' + (p.error ? ' data-a="why" data-p="' + esc(p.dir) + '"' : '') + '>' + c[1] + '</span></div>' +
         usageHTML(p, s) +
@@ -520,7 +539,7 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\.([3-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.([6-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       if (s.info.name && s.info.name !== d.name) { d.name = s.info.name; save(); }
@@ -647,22 +666,42 @@
     };
   }
 
-  document.addEventListener('pointerdown', function (e) {
-    var h = e.target.closest && e.target.closest('.handle');
-    var row = h && h.closest('.rrow');
-    var d = view.name === 'device' ? dev(view.id) : null;
-    if (!row || !d || !cache[d.id]) return;
-    e.preventDefault();
-    var rows = [].slice.call(row.parentNode.querySelectorAll('.rrow'));
-    var n = rows.length;
-    var from = rows.indexOf(row);
-    var step = n > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : row.offsetHeight;
-    var startY = e.clientY;
-    var startScroll = window.scrollY;
-    var to = from;
-    var lastY = e.clientY;
+  function accountCards() { return [].slice.call($app.querySelectorAll('.card.acct')); }
+
+  function compactCards(row, y) {
+    var rows = accountCards();
+    var before = rows.map(function (r) { return r.getBoundingClientRect().top; });
+    reorder = true;
+    setSortOpen(false);
+    rows.forEach(function (r) { r.classList.add('compact'); });
+    rows[rows.length - 1].style.marginBottom = window.innerHeight + 'px';
+    var box = row.getBoundingClientRect();
+    window.scrollBy(0, box.top + box.height / 2 - y);
+    box = row.getBoundingClientRect();
+    var gap = y - (box.top + box.height / 2);
+    if (gap > 0) rows[0].style.marginTop = gap + 'px';
+    if (still()) return;
+    rows.forEach(function (r, i) {
+      if (r === row) return;
+      var dy = before[i] - r.getBoundingClientRect().top;
+      r.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 260, easing: EASE });
+    });
+  }
+
+  function startDrag(row, startY, pointerId) {
+    var d = dev(view.id);
+    if (!d || !cache[d.id]) return;
     dragging = true;
     row.classList.add('drag');
+    if (!reorder) compactCards(row, startY);
+    var rows = accountCards();
+    var n = rows.length;
+    var from = rows.indexOf(row);
+    var step = n > 1 ? rows[1].offsetTop - rows[0].offsetTop : row.offsetHeight;
+    var startScroll = window.scrollY;
+    var to = from;
+    var lastY = startY;
+    var moved = false;
     var place = function () {
       var dy = lastY - startY + (window.scrollY - startScroll);
       row.style.transform = 'translateY(' + dy + 'px)';
@@ -674,19 +713,27 @@
       });
     };
     var scroller = setInterval(function () {
+      if (!moved) return;
       if (lastY < 90) window.scrollBy(0, -10); else if (lastY > window.innerHeight - 90) window.scrollBy(0, 10); else return;
       place();
     }, 16);
-    var move = function (ev) { lastY = ev.clientY; place(); };
-    var done = function () {
+    var move = function (ev) {
+      if (ev.pointerId !== pointerId) return;
+      lastY = ev.clientY;
+      if (Math.abs(lastY - startY) > 8) moved = true;
+      if (moved) place();
+    };
+    var done = function (ev) {
+      if (ev.pointerId !== pointerId) return;
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', done);
       document.removeEventListener('pointercancel', done);
       clearInterval(scroller);
       dragging = false;
+      row.classList.remove('drag');
       if (to !== from) {
         var order = rows.map(function (r) { return r.dataset.p; });
-        flash = 'r:' + order[from];
+        flash = 'a:' + order[from];
         order.splice(to, 0, order.splice(from, 1)[0]);
         d.order = order; d.sort = 'custom'; save();
       }
@@ -695,7 +742,37 @@
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', done);
     document.addEventListener('pointercancel', done);
+  }
+
+  var cancelPress = function () {};
+  document.addEventListener('pointerdown', function (e) {
+    cancelPress();
+    if (view.name !== 'device' || dragging || e.button || !e.target.closest) return;
+    var row = e.target.closest('.card.acct');
+    if (!row || e.target.closest('button,[data-a]') || accountCards().length < 2) return;
+    var x = e.clientX, y = e.clientY, id = e.pointerId;
+    if (reorder) { e.preventDefault(); startDrag(row, y, id); return; }
+    var t;
+    var move = function (ev) { if (ev.pointerId === id && Math.hypot(ev.clientX - x, ev.clientY - y) > 10) cancelPress(); };
+    cancelPress = function () {
+      clearTimeout(t);
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', cancelPress);
+      document.removeEventListener('pointercancel', cancelPress);
+      window.removeEventListener('scroll', cancelPress);
+      cancelPress = function () {};
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', cancelPress);
+    document.addEventListener('pointercancel', cancelPress);
+    window.addEventListener('scroll', cancelPress);
+    t = setTimeout(function () {
+      cancelPress();
+      if (row.isConnected && !document.querySelector('.overlay')) startDrag(row, y, id);
+    }, 450);
   });
+  document.addEventListener('touchmove', function (e) { if (dragging && e.cancelable) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('.card.acct')) e.preventDefault(); });
 
   function optionsSheet(d) {
     var current = (cache[d.id] && cache[d.id].info.name) || d.name;
@@ -748,6 +825,11 @@
         await api(d, '/api/check', 'POST', { profiles: p === '*' ? 'all' : [p] });
         toast('Checking in Chrome on your laptop'); await refresh(); schedulePoll();
       }
+      else if (a === 'ext-reload') {
+        el.disabled = true;
+        await api(d, '/api/reload', 'POST', {});
+        toast('Reloading extensions on your laptop'); await refresh(); schedulePoll();
+      }
       else if (a === 'stop' || a === 'stop-all') {
         el.disabled = true;
         cache[d.id] = a === 'stop' ? await api(d, '/api/jobs/' + el.dataset.j + '/stop', 'POST') : await api(d, '/api/stop', 'POST', { source: 'all' });
@@ -769,14 +851,8 @@
         render();
       }
       else if (a === 'dd') setSortOpen(!sortOpen);
-      else if (a === 'sort') { d.sort = el.dataset.m === 'name' ? 'name' : 'custom'; if (d.sort === 'name') reorder = false; sortOpen = false; save(); render(); }
-      else if (a === 'reorder') { reorder = !reorder; render(); }
-      else if (a === 'move') {
-        var order = sortedProfiles(d, cache[d.id]).map(function (x) { return x.dir; });
-        var at = order.indexOf(el.dataset.p);
-        var to = el.dataset.d === 'up' ? at - 1 : at + 1;
-        if (at >= 0 && to >= 0 && to < order.length) { order.splice(to, 0, order.splice(at, 1)[0]); d.order = order; d.sort = 'custom'; flash = 'r:' + el.dataset.p; save(); render(); }
-      }
+      else if (a === 'sort') { d.sort = el.dataset.m; sortOpen = false; save(); render(); }
+      else if (a === 'reorder-done') { reorder = false; render(); }
       else if (a === 'sched-new') schedSheet(null);
       else if (a === 'sched-edit') schedSheet(cache[d.id].schedules.find(function (x) { return x.id === el.dataset.s; }));
       else if (a === 'sched-del') {
