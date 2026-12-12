@@ -60,7 +60,7 @@
       const at = new Date(q('.t').value).getTime();
       if (!at) { q('.e').textContent = 'Pick a time'; return; }
       q('.y').disabled = true;
-      const r = await chrome.runtime.sendMessage({ t: 'continue', url, at, title: document.title.replace(/\s*[-\u2013|]\s*Claude\s*$/, '') }).catch(() => null);
+      const r = await chrome.runtime.sendMessage({ t: 'continue', url, at, title: title() }).catch(() => null);
       if (r && r.ok) { dismiss(path, at); close(); return; }
       q('.y').disabled = false;
       q('.e').textContent = (r && r.error) || 'Could not reach AutoClaude on this computer';
@@ -69,37 +69,49 @@
     document.documentElement.appendChild(host);
   }
 
+  const title = () => document.title.replace(/\s*[-\u2013|]\s*Claude\s*$/, '');
   let checking = false;
+  let reportedKey = '';
+  let reportedAt = 0;
   setInterval(async () => {
     const path = location.pathname;
-    if (checking || open || window.__acRunning || !path.startsWith('/chat/') || Date.now() < retryAt) return;
-    if ((dismissed()[path] || 0) > Date.now()) return;
+    if (checking || window.__acRunning || !path.startsWith('/chat/') || Date.now() < retryAt) return;
     const text = window.__acBanner();
-    if (!text) return;
+    if (!text) { reportedKey = ''; return; }
+    const key = path + '|' + text.slice(0, 160);
+    const canPrompt = !open && (dismissed()[path] || 0) <= Date.now();
+    const due = key !== reportedKey || Date.now() - reportedAt > 5 * 60e3;
+    if (!canPrompt && !due) return;
     checking = true;
     try {
       const url = location.origin + path;
       log('limit detected:', text);
-      const info = await chrome.runtime.sendMessage({ t: 'limit', url, text });
+      const info = await chrome.runtime.sendMessage({ t: 'limit', url, text, title: title() });
       if (!info || !info.ok) {
         retryAt = Date.now() + 30000;
         const why = (info && info.error) || 'The AutoClaude extension did not get an answer from the agent.';
-        log('cannot offer a continue:', why);
-        notice('Limit reached, but a continue could not be offered. ' + why, 'e:' + why, false);
+        log('cannot report the limit:', why);
+        if (canPrompt) notice('Limit reached, but a continue could not be offered. ' + why, 'e:' + why, false);
       } else {
-        clearNotice();
-        noticeKey = '';
-        if (info.scheduled) {
-          dismiss(path, info.scheduled);
-          notice('A continue is already scheduled for this chat.', 's:' + info.scheduled, false, 'OK');
-        } else if (location.pathname === path) prompt(info, path, url);
+        reportedKey = key;
+        reportedAt = Date.now();
+        if (canPrompt) {
+          clearNotice();
+          noticeKey = '';
+          if (info.scheduled) {
+            dismiss(path, info.scheduled);
+            notice('A continue is already scheduled for this chat.', 's:' + info.scheduled, false, 'OK');
+          } else if (location.pathname === path) prompt(info, path, url);
+        }
       }
     } catch (e) {
       retryAt = Date.now() + 30000;
       const stale = /context invalidated|receiving end does not exist/i.test(String((e && e.message) || e));
-      log('cannot offer a continue:', e && e.message ? e.message : e);
-      if (stale) notice('Limit reached, but the AutoClaude extension was reloaded or updated since this page opened. Refresh the page and it will offer to schedule a continue.', 'stale', true);
-      else notice('Limit reached, but the AutoClaude extension failed: ' + ((e && e.message) || e), 'x:' + ((e && e.message) || e), false);
+      log('cannot report the limit:', e && e.message ? e.message : e);
+      if (canPrompt) {
+        if (stale) notice('Limit reached, but the AutoClaude extension was reloaded or updated since this page opened. Refresh the page and it will offer to schedule a continue.', 'stale', true);
+        else notice('Limit reached, but the AutoClaude extension failed: ' + ((e && e.message) || e), 'x:' + ((e && e.message) || e), false);
+      }
     }
     checking = false;
   }, 2000);
