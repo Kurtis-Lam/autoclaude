@@ -108,12 +108,15 @@ function start(opts = {}) {
     const av = d.avail[p.dir];
     const c = (d.conn || {})[p.dir];
     const limited = !!av && av.canSend === false && now < (av.resetAt || av.at + FALLBACK_RESET);
+    const everOk = !!av || !!(d.lastSent && d.lastSent[p.dir]);
+    const loggedOut = !!c && !c.ok && /Not logged in/i.test(c.detail || '');
+    const conn = loggedOut ? 'disconnected' : c && c.ok ? 'connected' : everOk ? 'connected' : c ? 'disconnected' : 'idle';
     return {
       dir: p.dir, name: p.name, email: p.email,
       avatar: p.pic ? p.pic.mtime : 0,
       avatarUrl: p.picUrl || '',
-      connection: !c ? 'idle' : c.ok ? 'connected' : 'disconnected',
-      error: c && !c.ok ? c.detail : '',
+      connection: conn,
+      error: conn === 'disconnected' && c ? c.detail : '',
       usage: !av ? null : limited ? 'limited' : 'available',
       resetAt: limited ? av.resetAt || null : null,
       busy: jobs.recent.some((j) => j.profile === p.dir && !j.finished)
