@@ -13,7 +13,7 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -367,6 +367,12 @@ function start(opts = {}) {
       const targets = resolveTargets(b.profiles || (b.profile ? [b.profile] : null));
       if (!targets) return send(res, 400, { error: 'Unknown account' });
       const ids = targets.map((p) => jobs.submit({ type: 'check', profile: p, source: b.profiles === 'all' ? 'all' : 'manual' }).id);
+      return send(res, 200, { jobs: ids });
+    }
+
+    if (path === '/api/reload' && m === 'POST') {
+      const targets = resolveTargets('all');
+      const ids = targets.map((p) => jobs.submit({ type: 'reload', profile: p, source: 'all' }).id);
       return send(res, 200, { jobs: ids });
     }
 
