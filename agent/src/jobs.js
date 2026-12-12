@@ -83,6 +83,10 @@ class Jobs {
         if (job.finished) { ok(false); continue; }
         this.lastLaunch = Date.now();
         ok(true);
+        if (job.type === 'send') {
+          await job.done;
+          this.lastLaunch = Date.now();
+        }
       }
     } finally { this.pumping = false; }
   }
