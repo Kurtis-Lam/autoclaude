@@ -1,0 +1,6 @@
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+allprojects {
+    buildscript.repositories.maven { url = mirror }
+    repositories.maven { url = mirror }
+}
