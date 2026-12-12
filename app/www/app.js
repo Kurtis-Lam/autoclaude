@@ -320,7 +320,7 @@
       '<button class="iconbtn" data-a="reload" aria-label="Refresh">' + ic('refresh') + '</button></div>';
     var body = '';
     if (offlineErr[d.id] || on === false) body += '<div class="card bad" data-k="bad"><div class="title">' + (offlineErr[d.id] === OUTDATED ? 'Update needed' : 'Cannot reach this laptop') + '</div><div class="sub">' + (offlineErr[d.id] === OUTDATED ? OUTDATED : 'It must be awake and on the same Wi-Fi, or reachable through Tailscale.') + '</div></div>';
-    if (s) body += scheduleHTML(s) + continuesHTML(s) + controlHTML(s) + accountsHTML(d, s);
+    if (s) body += scheduleHTML(s) + continuesHTML(s) + powerHTML(s) + controlHTML(s) + accountsHTML(d, s);
     else if (on !== false) body += '<div class="skel"></div><div class="skel"></div>';
     return head + '<div class="content nonav">' + body + '</div>';
   }
@@ -420,6 +420,24 @@
       : '<button class="btn mini tonal" data-a="auto-cont" data-p="' + esc(p.dir) + '">' + ic('play') + 'Auto-continue</button>';
     return '<div class="state"><div class="limrow"><span class="badtxt">' + esc(text) + '</span>' + btn + '</div>' +
       (p.limitTitle ? '<div class="sub ellipsis">Chat: ' + esc(p.limitTitle) + '</div>' : '') + '</div>';
+  }
+
+  function powerHTML(s) {
+    var p = s.power || {}, errs = s.errors || [];
+    if (!p.supported && !errs.length) return '';
+    var h = '';
+    if (p.supported) {
+      h += p.ok === false
+        ? '<div class="sub badtxt">' + esc(p.detail) + '</div>'
+        : '<div class="sub">' + (p.next ? 'Next wake-up ' + esc(clock(p.next, s.tz, true)) : esc(p.detail || 'Nothing to wake for yet')) + '</div>';
+      if (p.phase === 'running') h += '<div class="sub">Running scheduled work now</div>';
+      else if (p.last) h += '<div class="sub">Last run: ' + esc(p.last.note || 'done') + ' \u00b7 ' + esc(clock(p.last.at, s.tz, true)) + '</div>';
+    }
+    errs.forEach(function (e) {
+      h += '<div class="hint badtxt">' + esc(clock(e.t, s.tz, true)) + ' \u00b7 ' + esc(e.where) + ': ' + esc(e.msg) + '</div>';
+    });
+    if (errs.length) h += '<div class="actions"><button class="btn mini tonal" data-a="err-clear">Clear errors</button></div>';
+    return '<div class="section-title" data-k="t-pow">Wake and errors</div><div class="card panel" data-k="pow">' + h + '</div>';
   }
 
   function controlHTML(s) {
@@ -641,7 +659,7 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\.([6-9]|\d\d)/.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.(9|\d\d)\.|^([3-9]|\d\d)\./.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
       if (s.info.name && s.info.name !== d.name) { d.name = s.info.name; save(); }
@@ -952,6 +970,11 @@
       else if (a === 'cont-del') {
         el.disabled = true;
         cache[d.id] = await api(d, '/api/continues/' + el.dataset.c, 'DELETE');
+        render();
+      }
+      else if (a === 'err-clear') {
+        el.disabled = true;
+        cache[d.id] = await api(d, '/api/errors', 'DELETE');
         render();
       }
       else if (a === 'dd') setSortOpen(!sortOpen);
