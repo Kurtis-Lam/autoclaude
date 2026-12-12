@@ -20,6 +20,7 @@ class Jobs {
     this.map = new Map();
     this.recent = [];
     this.chain = Promise.resolve();
+    this.checkChain = Promise.resolve();
     this.perProfile = new Map();
     this.nextLaunch = 0;
   }
@@ -32,7 +33,7 @@ class Jobs {
       id: crypto.randomBytes(12).toString('hex'),
       type: o.type === 'check' ? 'check' : 'send',
       profile: o.profile,
-      message: o.message || 'hi',
+      message: o.message || st.defaultMessage || 'hi',
       selectModel: !o.url,
       url: o.url || null,
       continueId: o.continueId || null,
@@ -42,7 +43,7 @@ class Jobs {
       closeWindow: o.source === 'schedule',
       attempt: o.attempt || 1,
       source: o.source || 'manual',
-      parallel: o.type === 'check' || o.source === 'continue',
+      parallel: (o.type === 'check' && o.source !== 'all') || o.source === 'continue',
       status: 'queued',
       detail: '',
       createdAt: Date.now(),
@@ -55,6 +56,7 @@ class Jobs {
     this.recent.unshift(job);
     if (this.recent.length > 30) this.recent.length = 30;
     if (job.parallel) this.runOn(job);
+    else if (job.type === 'check') this.checkChain = this.checkChain.then(() => this.runOn(job)).catch(() => {});
     else this.chain = this.chain.then(() => this.runOn(job)).catch(() => {});
     return job;
   }
@@ -183,7 +185,9 @@ class Jobs {
       d.avail[job.profile] = { canSend: true, at: now };
     } else if (job.detail === 'limit-reached') {
       const r = parseReset(data && data.text, now, d.settings.tz);
-      d.avail[job.profile] = { canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt };
+      const prev = d.avail[job.profile];
+      const keep = prev && prev.canSend === false && prev.chatUrl && now < (prev.resetAt || prev.at + 5 * 3600e3) ? { chatUrl: prev.chatUrl, chatTitle: prev.chatTitle } : {};
+      d.avail[job.profile] = Object.assign({ canSend: false, at: now, resetText: r.resetText, resetAt: r.resetAt }, keep);
     }
     this.store.log(`[${job.profile}] ${job.type} ${ok ? 'ok' : job.cancelled ? 'STOPPED' : 'FAILED'} (${job.source})${job.detail ? ': ' + job.detail : ''}`);
     if (this.onFinish) this.onFinish(job, ok, now);
