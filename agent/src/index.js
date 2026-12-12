@@ -12,7 +12,7 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.9.0';
+const VERSION = '2.9.2';
 const FALLBACK_RESET = 5 * 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
