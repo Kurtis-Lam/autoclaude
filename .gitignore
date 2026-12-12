@@ -7,3 +7,4 @@ AutoClaude.apk
 *.zip
 misc.txt
 app/www/capacitor-runtime.js
+app/www/build-info.js
