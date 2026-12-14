@@ -10,7 +10,7 @@ if (-not $nodeCmd) {
   exit 1
 }
 $nodeExe = $nodeCmd.Source
-$major = [int](& $nodeExe -p 'process.versions.node.split(".")[0]')
+$major = [int]((& $nodeExe --version).TrimStart('v').Split('.')[0])
 if ($major -lt 18) { Write-Host "Node.js $major is too old; need 18+."; exit 1 }
 
 Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $nodeExe -and $_.MainWindowTitle -eq '' } | ForEach-Object {
@@ -28,7 +28,9 @@ if (Test-Path (Join-Path $app 'test')) { Remove-Item -Recurse -Force (Join-Path 
 
 Push-Location $app
 & npm.cmd install --omit=dev --no-audit --no-fund
+$npmExit = $LASTEXITCODE
 Pop-Location
+if ($npmExit -ne 0) { Write-Host 'npm install failed. Check the messages above and run this again.'; exit 1 }
 
 $cli = Join-Path $app 'bin\autoclaude.js'
 Set-Content -Path (Join-Path $bin 'autoclaude.cmd') -Value "@echo off`r`n`"$nodeExe`" `"$cli`" %*" -Encoding ASCII
@@ -38,7 +40,16 @@ $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath -notlike "*$bin*") { [Environment]::SetEnvironmentVariable('Path', "$userPath;$bin", 'User') }
 
 $vbs = Join-Path $bin 'autoclaude-agent.vbs'
-schtasks /Create /TN 'AutoClaudeAgent' /SC ONLOGON /TR "wscript.exe `"$vbs`"" /RL LIMITED /F | Out-Null
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$vbs`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+try {
+  Register-ScheduledTask -TaskName 'AutoClaudeAgent' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+} catch {
+  Write-Host "Could not set AutoClaude to start at login: $($_.Exception.Message)"
+}
 Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$vbs`""
 Start-Sleep -Seconds 3
 
