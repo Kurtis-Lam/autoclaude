@@ -3,7 +3,7 @@
   var $app = document.getElementById('app');
   var LS = 'ac_devices';
   var devices = [];
-  try { devices = JSON.parse(localStorage.getItem(LS) || '[]'); } catch (e) {}
+  try { devices = JSON.parse(localStorage.getItem(LS) || '[]'); } catch (e) { }
   var view = { name: 'home' };
   var cache = {};
   var online = {};
@@ -118,7 +118,7 @@
         var r = await withTimeout(fetch(d.urls[i] + '/ping'), 4000);
         var j = await r.json();
         if (j && j.app === 'autoclaude' && j.id === d.id) { d.active = d.urls[i]; return true; }
-      } catch (e) {}
+      } catch (e) { }
     }
     return false;
   }
@@ -210,7 +210,7 @@
       var u = JSON.parse(localStorage.getItem(UPDATE_LS) || 'null');
       if (u && u.url && BUILD.version && newer(u.version, BUILD.version)) { update = u; updateState = 'outdated'; }
       else localStorage.removeItem(UPDATE_LS);
-    } catch (e) {}
+    } catch (e) { }
   }
   function setUpdate(u) {
     update = u;
@@ -218,7 +218,7 @@
     try {
       if (u) localStorage.setItem(UPDATE_LS, JSON.stringify(u));
       else localStorage.removeItem(UPDATE_LS);
-    } catch (e) {}
+    } catch (e) { }
   }
   async function checkUpdate(manual) {
     if (!BUILD.repo || !BUILD.version) { if (manual) toast('This build has no GitHub repository set'); return; }
@@ -452,7 +452,7 @@
     var buttons = running.length
       ? '<button class="btn stop" data-a="stop-all">' + ic('stop') + 'Stop all (' + running.length + ' left)</button>'
       : '<button class="btn tonal" data-a="check" data-p="*"' + none + '>' + ic('usage') + 'Check all</button>' +
-        '<button class="btn tonal" data-a="ext-reload"' + none + '>' + ic('refresh') + 'Reload extensions</button>';
+      '<button class="btn tonal" data-a="ext-reload"' + none + '>' + ic('refresh') + 'Reload extensions</button>';
     return '<div class="section-title" data-k="t-ctrl">Control panel</div><div class="card panel" data-k="ctrl"><div class="actions">' + buttons + '</div>' +
       (failed.length ? '<div class="sub badtxt">Reload failed: ' + esc(failed.join(', ')) + '</div>' : '') + '</div>';
   }
@@ -864,7 +864,7 @@
     document.addEventListener('pointercancel', done);
   }
 
-  var cancelPress = function () {};
+  var cancelPress = function () { };
   document.addEventListener('pointerdown', function (e) {
     cancelPress();
     if (view.name !== 'device' || dragging || e.button || !e.target.closest) return;
@@ -880,7 +880,7 @@
       document.removeEventListener('pointerup', cancelPress);
       document.removeEventListener('pointercancel', cancelPress);
       window.removeEventListener('scroll', cancelPress);
-      cancelPress = function () {};
+      cancelPress = function () { };
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', cancelPress);
@@ -896,15 +896,21 @@
 
   function optionsSheet(d) {
     var current = (cache[d.id] && cache[d.id].info.name) || d.name;
+    var remote = typeof d.remote === 'string' ? d.remote : d.urls.filter(function (x) { return /^https?:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(x); }).pop() || '';
     var o = sheet('<h2>Laptop options</h2>' +
       '<label class="f">Laptop name</label><input type="text" id="o-name" maxlength="60" value="' + esc(current) + '">' +
-      '<label class="f">Add a remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788">' +
+      '<label class="f">Remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788" value="' + esc(remote) + '">' +
       '<button class="btn tonal block" id="o-prof" style="margin-top:14px">' + ic('users') + 'Choose accounts</button>' +
       '<div class="actions"><button class="btn danger" id="o-del">Remove laptop</button><button class="btn primary" id="o-save">Save</button></div><div class="err" id="o-err"></div>');
     o.querySelector('#o-save').onclick = async function () {
       var u = o.querySelector('#o-url').value.trim().replace(/\/+$/, '');
       if (u && !/^https?:\/\/.+/.test(u)) { o.querySelector('#o-err').textContent = 'Enter an address starting with http://'; return; }
+      if (u !== remote) {
+        d.urls = d.urls.filter(function (x) { return x !== remote; });
+        if (d.active === remote) d.active = null;
+      }
       if (u && d.urls.indexOf(u) < 0) d.urls.push(u);
+      d.remote = remote = u;
       save();
       var n = o.querySelector('#o-name').value.trim();
       if (!n) { o.querySelector('#o-err').textContent = 'Enter a name'; return; }
