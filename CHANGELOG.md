@@ -1,3 +1,6 @@
+## 2.9.4
+- Laptop options now shows the saved remote address, so you can check, change or clear it.
+
 ## 2.9.3
 - Fixes the Windows installer stopping with "Node.js 0 is too old" when a supported Node.js is installed.
 - Windows: starting at login no longer needs administrator rights, also works on battery, and the installer now says if it could not be set up.
