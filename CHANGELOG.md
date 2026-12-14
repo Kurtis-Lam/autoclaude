@@ -1,3 +1,9 @@
+## 2.9.3
+- Fixes the Windows installer stopping with "Node.js 0 is too old" when a supported Node.js is installed.
+- Windows: starting at login no longer needs administrator rights, also works on battery, and the installer now says if it could not be set up.
+- Windows: the installer now stops with a message if `npm install` fails.
+- Windows users: run the installer again.
+
 ## 2.9.2
 - Accounts are now sent one at a time: the next Chrome profile only opens after the previous one has finished (or failed), then 1 second later. This stops many Chrome windows loading at once and breaking the model menu.
 - The helper waits longer for the model menu to open before trying another way.
