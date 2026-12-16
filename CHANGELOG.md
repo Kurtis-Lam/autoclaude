@@ -1,3 +1,11 @@
+## 2.9.5
+- Scheduled sends now wait for claude.ai to be reachable before opening Chrome, which helps right after the Mac wakes up.
+- If an account times out, its page is now stopped, so it cannot keep running while the next account is sending.
+- A Claude page that reloads before sending now carries on instead of timing out.
+- The helper keeps trying if the laptop agent does not answer straight away.
+- "Timed out" errors now say more about what went wrong.
+- Update the laptop: run the installer again on the Mac, then reload the extensions.
+
 ## 2.9.4
 - Laptop options now shows the saved remote address, so you can check, change or clear it.
 
