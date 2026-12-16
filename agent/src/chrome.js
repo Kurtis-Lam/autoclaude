@@ -2,6 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const https = require('https');
 const { spawn, execFileSync } = require('child_process');
 
 function dataDir() {
@@ -20,7 +21,7 @@ function avatarInfo(base, dir, c) {
     try {
       const st = fs.statSync(f);
       if (st.isFile() && st.size > 0 && st.size <= 3e6) return { file: f, mtime: Math.floor(st.mtimeMs) };
-    } catch (e) {}
+    } catch (e) { }
   }
   return null;
 }
@@ -47,11 +48,11 @@ function listProfiles() {
   try {
     const ls = JSON.parse(fs.readFileSync(path.join(base, 'Local State'), 'utf8'));
     cache = (ls.profile && ls.profile.info_cache) || {};
-  } catch (e) {}
+  } catch (e) { }
   const dirs = new Set(Object.keys(cache));
   try {
     for (const d of fs.readdirSync(base)) if (d === 'Default' || /^Profile \d+$/.test(d)) dirs.add(d);
-  } catch (e) {}
+  } catch (e) { }
   for (const dir of dirs) {
     if (!fs.existsSync(path.join(base, dir))) continue;
     const c = cache[dir] || {};
@@ -73,7 +74,7 @@ function chromeExe() {
       const o = execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe', '/ve']).toString();
       const m = o.match(/REG_SZ\s+(.+)/);
       if (m && fs.existsSync(m[1].trim())) return m[1].trim();
-    } catch (e) {}
+    } catch (e) { }
     throw new Error('chrome.exe not found');
   }
   return 'google-chrome';
@@ -86,8 +87,17 @@ function launch(profileDir, url) {
   } else {
     child = spawn(chromeExe(), [`--profile-directory=${profileDir}`, '--new-window', url], { stdio: 'ignore', detached: true });
   }
-  child.on('error', () => {});
+  child.on('error', () => { });
   child.unref();
 }
 
-module.exports = { listProfiles, launch, dataDir, avatarBuffer };
+function online() {
+  return new Promise((ok) => {
+    const req = https.request('https://claude.ai/', { method: 'HEAD', timeout: 5000 }, (res) => { res.resume(); ok(true); });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => ok(false));
+    req.end();
+  });
+}
+
+module.exports = { listProfiles, launch, online, dataDir, avatarBuffer };
