@@ -3,7 +3,9 @@ const crypto = require('crypto');
 const { parseReset } = require('./limit');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LOAD_TIMEOUT = 120e3;
 const RUN_TIMEOUT = 120e3;
+const ONLINE_WAIT = 90e3;
 const CAPTCHA_TIMEOUT = 15 * 60e3;
 const MODELS = ['Haiku', 'Sonnet'];
 const EFFORTS = ['Low', 'Medium', 'High', 'Extra', 'Max'];
@@ -11,7 +13,8 @@ const LAUNCH_GAP = 1000;
 const pick = (list, v) => list.find((x) => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
 
 class Jobs {
-  constructor({ store, launch, sim, onFinish }) {
+  constructor({ store, launch, sim, onFinish, online }) {
+    this.online = online || null;
     this.onFinish = onFinish || null;
     this.store = store;
     this.launchFn = launch;
@@ -45,7 +48,7 @@ class Jobs {
       detail: '',
       createdAt: Date.now(),
       finished: false,
-      claimed: false
+      sending: false
     };
     job.done = new Promise((res) => { job.resolve = res; });
     for (const [id, j] of this.map) if (j.finished && Date.now() - j.finishedAt > 3600e3) this.map.delete(id);
@@ -58,7 +61,7 @@ class Jobs {
 
   runOn(job) {
     const prev = this.perProfile.get(job.profile) || Promise.resolve();
-    const p = prev.then(() => this.exec(job)).catch(() => {});
+    const p = prev.then(() => this.exec(job)).catch(() => { });
     this.perProfile.set(job.profile, p);
     p.then(() => { if (this.perProfile.get(job.profile) === p) this.perProfile.delete(job.profile); });
     return p;
@@ -78,6 +81,7 @@ class Jobs {
       while (this.launchQueue.length) {
         const { job, ok } = this.launchQueue.shift();
         if (job.finished) { ok(false); continue; }
+        if (this.online) job.offline = !(await this.waitOnline(job));
         const wait = this.lastLaunch + LAUNCH_GAP - Date.now();
         if (wait > 0) await sleep(wait);
         if (job.finished) { ok(false); continue; }
@@ -89,6 +93,16 @@ class Jobs {
         }
       }
     } finally { this.pumping = false; }
+  }
+
+  async waitOnline(job) {
+    const end = Date.now() + ONLINE_WAIT;
+    while (!job.finished) {
+      if (await this.online().catch(() => false)) return true;
+      if (Date.now() >= end) break;
+      await sleep(3000);
+    }
+    return false;
   }
 
   isCancelled(id) {
@@ -119,7 +133,7 @@ class Jobs {
     if (!this.sim) {
       if (!(await this.stagger(job))) return;
     }
-    this.arm(job, 90e3);
+    this.arm(job, LOAD_TIMEOUT);
     try {
       if (this.sim) this.sim(job, this);
       else this.launchFn(job.profile, `${base}#autoclaude=${job.id}&port=${port}`);
@@ -133,17 +147,20 @@ class Jobs {
   arm(job, ms) {
     clearTimeout(job.timer);
     job.timer = setTimeout(() => {
+      const cause = job.offline
+        ? 'claude.ai could not be reached from this computer. Check the internet connection or VPN.'
+        : 'Check that claude.ai opens in this Chrome profile and that AutoClaude Helper is installed and enabled there.';
       const hint = job.status === 'launching'
-        ? 'Timed out. Is the AutoClaude Helper extension installed and enabled in this Chrome profile?'
-        : 'Timed out while ' + job.status;
+        ? 'Timed out. The Claude page never contacted AutoClaude. ' + cause
+        : 'Timed out while ' + job.status + (job.detail ? ' (last step: ' + job.detail + ')' : '');
+      job.timedOut = true;
       this.finish(job, false, hint);
     }, ms);
   }
 
   claim(id) {
     const j = this.map.get(id);
-    if (!j || j.finished || j.claimed) return null;
-    j.claimed = true;
+    if (!j || j.finished || j.sending) return null;
     j.status = 'running';
     this.arm(j, RUN_TIMEOUT);
     return {
@@ -163,11 +180,12 @@ class Jobs {
         this.finish(j, true, 'sent before the stop arrived');
         return { ok: false, cancelled: true };
       }
-      return { ok: false, cancelled: !!j.cancelled };
+      return { ok: false, cancelled: !!(j.cancelled || j.timedOut) };
     }
     if (status === 'heartbeat') return { ok: true, cancelled: false };
     if (status === 'progress' || status === 'running') {
       j.status = 'running';
+      if (r.detail === 'sending') j.sending = true;
       if (r.detail) j.detail = String(r.detail).slice(0, 200);
       this.arm(j, RUN_TIMEOUT);
     } else if (status === 'captcha') {
