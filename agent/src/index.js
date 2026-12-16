@@ -39,10 +39,10 @@ function start(opts = {}) {
   for (const c of d.continues) if (c.status === 'running') Object.assign(c, { status: 'failed', detail: 'AutoClaude restarted during the send', doneAt: Date.now() });
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
-        jobs.claim(job.id);
-        if (/limit/.test(job.message)) jobs.report(job.id, { status: 'failed', detail: 'limit-reached', data: { text: "You've hit your limit. Your limit will reset at 3:00 PM." } });
-        else jobs.report(job.id, { status: 'done', detail: 'simulated' });
-      }, 30)
+      jobs.claim(job.id);
+      if (/limit/.test(job.message)) jobs.report(job.id, { status: 'failed', detail: 'limit-reached', data: { text: "You've hit your limit. Your limit will reset at 3:00 PM." } });
+      else jobs.report(job.id, { status: 'done', detail: 'simulated' });
+    }, 30)
     : null;
   const launch = (profile, url) => chrome.launch(profile, url);
   const onFinish = (job, ok, now) => {
@@ -55,7 +55,7 @@ function start(opts = {}) {
     const inc = d.settings.included;
     return Array.isArray(inc) ? all.filter((p) => inc.includes(p.dir)) : all;
   };
-  const jobs = new Jobs({ store, launch, sim, onFinish });
+  const jobs = new Jobs({ store, launch, sim, onFinish, online: sim ? null : chrome.online });
   const waker = new power.Waker({ store });
   const cycle = new power.Cycle({ store, jobs, deps: opts.powerDeps });
   const scheduler = new Scheduler({ store, jobs, listProfiles: visibleProfiles });
@@ -233,7 +233,7 @@ function start(opts = {}) {
     const am = path.match(/^\/api\/avatar\/(.+)$/);
     if (am && m === 'GET') {
       let dir = '';
-      try { dir = decodeURIComponent(am[1]); } catch (e) {}
+      try { dir = decodeURIComponent(am[1]); } catch (e) { }
       const a = chrome.avatarBuffer(dir);
       if (!a) return send(res, 404, { error: 'No picture' });
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400', 'Access-Control-Allow-Origin': '*' });
@@ -389,7 +389,7 @@ function start(opts = {}) {
 
   async function pairPage(res) {
     let img = '';
-    try { img = await require('qrcode').toDataURL(pairingCode(d), { margin: 4, width: 640, errorCorrectionLevel: 'L' }); } catch (e) {}
+    try { img = await require('qrcode').toDataURL(pairingCode(d), { margin: 4, width: 640, errorCorrectionLevel: 'L' }); } catch (e) { }
     const code = pairingCode(d);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><meta charset="utf-8"><title>AutoClaude pairing</title>
