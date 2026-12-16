@@ -4,16 +4,16 @@
   const m = location.hash.match(/autoclaude=([a-f0-9]{16,64})(?:&port=(\d+))?/);
   if (m) {
     ctx = { id: m[1], port: m[2] || '7788' };
-    try { sessionStorage.setItem(KEY, JSON.stringify(ctx)); } catch (e) {}
+    try { sessionStorage.setItem(KEY, JSON.stringify(ctx)); } catch (e) { }
   } else {
-    try { ctx = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+    try { ctx = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) { }
   }
   if (!ctx || window.__acRunning) return;
   window.__acRunning = true;
-  const log = (...a) => { try { console.log('[AutoClaude]', ...a); } catch (e) {} };
+  const log = (...a) => { try { console.log('[AutoClaude]', ...a); } catch (e) { } };
   log('job', ctx.id, 'on', location.pathname);
 
-  class Stopped extends Error {}
+  class Stopped extends Error { }
   let stopped = false;
   let beat = null;
   let clicked = false;
@@ -32,7 +32,7 @@
     log(ok ? 'DONE' : 'FAILED', detail || '');
     clearInterval(beat);
     window.__acRunning = false;
-    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    try { sessionStorage.removeItem(KEY); } catch (e) { }
     await ask({ t: 'report', status: ok ? 'done' : 'failed', detail, data }).catch(() => null);
   };
 
@@ -257,7 +257,7 @@
         const dt = new DataTransfer();
         dt.setData('text/plain', message);
         box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-      } catch (e) {}
+      } catch (e) { }
     }
   }
   const boxText = (b) => (b.tagName === 'TEXTAREA' ? b.value : txt(b));
@@ -359,7 +359,7 @@
     let hit = null;
     let composerAt = 0;
     let noted = 0;
-    for (;;) {
+    for (; ;) {
       hit = limitText() || (window.__acBanner && window.__acBanner());
       if (hit || loggedOut()) break;
       const now = Date.now();
@@ -385,25 +385,30 @@
   const abandon = async () => {
     clearInterval(beat);
     window.__acRunning = false;
-    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    try { sessionStorage.removeItem(KEY); } catch (e) { }
     if (clicked) await ask({ t: 'report', status: 'done', detail: 'sent' }).catch(() => null);
-    await ask({ t: 'close', windowToo: false }).catch(() => {});
+    await ask({ t: 'close', windowToo: false }).catch(() => { });
   };
 
   (async () => {
-    const job = await ask({ t: 'job' }).catch(() => null);
+    let job = null;
+    for (let i = 0; i < 10; i++) {
+      job = await ask({ t: 'job' }).catch(() => null);
+      if (job && (!job.error || job.error === 'cancelled' || job.error === 'no-job')) break;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
     if (job && job.reload) return setTimeout(() => location.reload(), 2500);
     if (job && job.error === 'cancelled') return abandon();
-    if (!job || job.error) { window.__acRunning = false; try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+    if (!job || job.error) { window.__acRunning = false; try { sessionStorage.removeItem(KEY); } catch (e) { } return; }
     if (job.type === 'reload') {
       window.__acRunning = false;
-      try { sessionStorage.removeItem(KEY); } catch (e) {}
+      try { sessionStorage.removeItem(KEY); } catch (e) { }
       await ask({ t: 'report', status: 'done', detail: 'reloaded' }).catch(() => null);
       await ask({ t: 'reload' }).catch(() => null);
       return;
     }
     beat = setInterval(() => {
-      ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => {});
+      ask({ t: 'report', status: 'heartbeat' }).then((r) => { if (r && r.cancelled) stopped = true; }).catch(() => { });
     }, 2000);
     try {
       if (job.type === 'check') await runCheck();
