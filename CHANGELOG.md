@@ -1,3 +1,6 @@
+## 2.9.6
+- The Mac installer now automatically adds `~/.local/bin` to your shell `PATH` (`~/.zshrc`, or `~/.bash_profile` for bash) when `/usr/local/bin` is not writable, so the `autoclaude` command works in new terminals.
+
 ## 2.9.5
 - Scheduled sends now wait for claude.ai to be reachable before opening Chrome, which helps right after the Mac wakes up.
 - If an account times out, its page is now stopped, so it cannot keep running while the next account is sending.

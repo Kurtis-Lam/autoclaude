@@ -69,7 +69,27 @@ esac
 
 echo
 echo "AutoClaude installed. Command: $LINKED"
-case ":$PATH:" in *":$(dirname "$LINKED"):"*) ;; *) echo "Add $(dirname "$LINKED") to your PATH, or run $BASE/bin/autoclaude" ;; esac
+LINKED_DIR="$(dirname "$LINKED")"
+case ":$PATH:" in
+  *":$LINKED_DIR:"*) ;;
+  *)
+    if [ "$LINKED_DIR" = "$HOME/.local/bin" ]; then
+      case "${SHELL:-}" in
+        */bash) RC_FILE="$HOME/.bash_profile" ;;
+        *)      RC_FILE="$HOME/.zshrc" ;;
+      esac
+      touch "$RC_FILE"
+      if ! grep -qsF '.local/bin' "$RC_FILE"; then
+        printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$RC_FILE"
+        echo "Added ~/.local/bin to PATH in $RC_FILE. Run 'source $RC_FILE' or open a new terminal to use 'autoclaude'."
+      else
+        echo "Found .local/bin in $RC_FILE. Run 'source $RC_FILE' or open a new terminal to use 'autoclaude'."
+      fi
+    else
+      echo "Add $LINKED_DIR to your PATH, or run $BASE/bin/autoclaude"
+    fi
+    ;;
+esac
 echo
 echo "Chrome helper extension folder (load it in EVERY Chrome profile, see README):"
 echo "  $BASE/extension"
