@@ -287,7 +287,7 @@
   };
   const userCount = () => document.querySelectorAll('[data-testid="user-message"]').length;
 
-  async function runSend(job) {
+  async function runSend(job, doneDetail = 'sent') {
     await report('progress', 'waiting for chat box');
     const limitNow = () => (job.chat ? window.__acBanner() : limitText());
     let before = 0;
@@ -349,8 +349,76 @@
     await sleep(4000);
     const after = limitNow();
     if (after) return finish(false, 'limit-reached', { text: after });
-    await finish(true, 'sent');
+    await finish(true, doneDetail);
     if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
+  }
+
+  const continuePromptButton = () => {
+    const l = document.querySelectorAll('button');
+    for (let i = 0; i < l.length; i++) {
+      const b = l[i];
+      if (!vis(b) || b.closest('nav,header') || !enabled(b)) continue;
+      if (/^(continue|continue generating|resume)$/i.test(txt(b))) return b;
+    }
+    return null;
+  };
+  const lastAssistantText = () => {
+    const l = document.querySelectorAll('[data-testid="assistant-message"],.font-claude-message,.font-claude-response');
+    for (let i = l.length - 1; i >= 0; i--) {
+      if (vis(l[i])) {
+        const t = txt(l[i]);
+        if (t) return t;
+      }
+    }
+    return '';
+  };
+  const looksUnfinished = (t) => {
+    if (!t) return false;
+    if (/response (?:was )?(?:paused|stopped|interrupted|cut off)|maximum (?:output )?length|length limit/i.test(t)) return true;
+    const fences = t.match(/```/g);
+    if (fences && fences.length % 2 === 1) return true;
+    const tail = t.slice(-260);
+    return /(?:let me|i(?:'ll| will)|ready to|shall i|would you like me to|want me to|say\s+"?continue"?\s+to)\s+continue\b|to be continued\b|\bpart \d+\s+of\s+\d+\b/i.test(tail);
+  };
+
+  async function runContinueCheck(job) {
+    await report('progress', 'checking if the session finished');
+    let early = null;
+    const c = await waitFor(() => {
+      if (loggedOut()) return 'out';
+      early = window.__acBanner() || limitText();
+      if (early) return 'limit';
+      return composer();
+    }, job.pageTimeout || 60);
+    if (c === 'out') return finish(false, 'Not logged in to claude.ai in this Chrome profile');
+    if (c === 'limit') return finish(false, 'limit-reached', { text: early });
+    if (!c) return finish(false, 'Chat box not found on ' + location.pathname + ' (not logged in, or claude.ai layout changed)');
+    await sleep(3000);
+    const lim = window.__acBanner() || limitText();
+    if (lim) return finish(false, 'limit-reached', { text: lim });
+    if (document.querySelector('button[aria-label^="Stop"]')) {
+      await finish(true, 'still-running');
+      await closeAfter();
+      return;
+    }
+    const contBtn = continuePromptButton();
+    if (contBtn) {
+      await report('progress', 'clicking continue');
+      fire(contBtn);
+      await sleep(4000);
+      const after = window.__acBanner() || limitText();
+      if (after) return finish(false, 'limit-reached', { text: after });
+      await finish(true, 'continued');
+      if (job.closeWindow) { await sleep(15000); ask({ t: 'close', windowToo: true }); }
+      return;
+    }
+    const last = lastAssistantText();
+    if (!looksUnfinished(last)) {
+      await finish(true, 'session-finished');
+      await closeAfter();
+      return;
+    }
+    await runSend(Object.assign({}, job, { selectModel: false }), 'continued');
   }
 
   async function runCheck() {
@@ -412,6 +480,7 @@
     }, 2000);
     try {
       if (job.type === 'check') await runCheck();
+      else if (job.type === 'continue-check') await runContinueCheck(job);
       else await runSend(job);
     } catch (e) {
       if (e instanceof Stopped) return abandon();

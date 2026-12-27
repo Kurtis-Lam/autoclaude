@@ -29,6 +29,70 @@
   var checking = false;
   var gate = null;
   var UPDATE_LS = 'ac-required-update';
+  var NOTIF_LS = 'ac_notif_enabled';
+  var seenJobs = {};
+  var seenErrs = {};
+  var notifReady = {};
+  var notifId = 100;
+  function notifEnabled() {
+    try { return localStorage.getItem(NOTIF_LS) !== '0'; } catch (e) { return true; }
+  }
+  function setNotifEnabled(v) {
+    try { localStorage.setItem(NOTIF_LS, v ? '1' : '0'); } catch (e) { }
+  }
+  async function ensureNotifPermission() {
+    if (!isNative() || !notifEnabled()) return;
+    var N = nativePlugin('Notifier');
+    if (N && N.ensurePermission) { try { await N.ensurePermission(); } catch (e) { } }
+  }
+  function sendNotif(title, body, kind) {
+    if (!notifEnabled()) return;
+    if (isNative()) {
+      var N = nativePlugin('Notifier');
+      if (N && N.notify) {
+        N.notify({ title: title, body: body, kind: kind || 'success', id: notifId++ }).catch(function () { });
+      }
+    }
+  }
+  function processNotifications(d, s) {
+    var sj = seenJobs[d.id] || (seenJobs[d.id] = {});
+    var se = seenErrs[d.id] || (seenErrs[d.id] = {});
+    var jobs = s.jobs || [];
+    var errs = s.errors || [];
+    if (!notifReady[d.id]) {
+      jobs.forEach(function (j) { if (j.status === 'done' || j.status === 'failed') sj[j.id] = true; });
+      errs.forEach(function (e) { se[e.t + '|' + e.where] = true; });
+      notifReady[d.id] = true;
+      return;
+    }
+    jobs.forEach(function (j) {
+      if ((j.status !== 'done' && j.status !== 'failed') || sj[j.id]) return;
+      sj[j.id] = true;
+      var acct = name(s, j.profile);
+      if (j.type === 'reload') {
+        if (j.status === 'failed' && !/Stopped/i.test(j.detail || '')) {
+          sendNotif('Reload failed', acct + ': ' + (j.detail || 'failed'), 'error');
+        }
+        return;
+      }
+      if (j.status === 'done') {
+        if (j.type === 'check') sendNotif('Account available', acct + ' can send', 'success');
+        else if (j.type === 'continue-check' && j.detail === 'session-finished') sendNotif('Session finished', acct + ' finished successfully', 'success');
+        else if (j.type === 'continue-check' && j.detail === 'continued') sendNotif('Continued session', acct + ' · checking again in 5h', 'success');
+        else if (j.type === 'continue-check' && j.detail === 'still-running') sendNotif('Session still running', acct + ' · checking again in 1h', 'success');
+        else sendNotif('Message sent', acct + (j.source ? ' (' + j.source + ')' : ''), 'success');
+      } else {
+        if (j.detail === 'limit-reached') sendNotif('Limit reached', acct, 'error');
+        else if (!/Stopped/i.test(j.detail || '')) sendNotif('Error: ' + cap(j.type), acct + ': ' + (j.detail || 'failed'), 'error');
+      }
+    });
+    errs.forEach(function (e) {
+      var k = e.t + '|' + e.where;
+      if (se[k]) return;
+      se[k] = true;
+      sendNotif('Error: ' + e.where, e.msg || 'Something went wrong', 'error');
+    });
+  }
 
   var IC = {
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M17 4a4 4 0 0 1 0 8"/><path d="M22 21v-1a6 6 0 0 0-4-5.6"/>',
@@ -415,10 +479,11 @@
     if (p.usage === 'available') return '<div class="state"><div>Available</div></div>';
     var text = 'Limit Reached' + (p.resetAt ? ', resets ' + rel(p.resetAt, s.now) : '');
     var pend = pendingFor(s, p);
-    var btn = pend
-      ? '<button class="btn mini ok" data-a="cont-cancel" data-c="' + esc(pend.id) + '" aria-label="Cancel auto-continue">' + ic('check') + 'Continue ' + esc(clock(pend.at, s.tz, true)) + '</button>'
-      : '<button class="btn mini tonal" data-a="auto-cont" data-p="' + esc(p.dir) + '">' + ic('play') + 'Auto-continue</button>';
-    return '<div class="state"><div class="limrow"><span class="badtxt">' + esc(text) + '</span>' + btn + '</div>' +
+    var btns = pend
+      ? '<button class="btn mini ok" data-a="cont-cancel" data-c="' + esc(pend.id) + '" aria-label="Cancel auto-continue">' + ic('check') + (pend.repeat ? (pend.phase === 'check' ? 'Check ' : 'Repeat ') : 'Continue ') + esc(clock(pend.at, s.tz, true)) + '</button>'
+      : '<div class="limbtns"><button class="btn mini tonal" data-a="auto-cont" data-p="' + esc(p.dir) + '">' + ic('play') + 'Continue once</button>' +
+        '<button class="btn mini primary" data-a="auto-cont-repeat" data-p="' + esc(p.dir) + '">' + ic('refresh') + 'Keep continuing</button></div>';
+    return '<div class="state"><div class="limrow"><span class="badtxt">' + esc(text) + '</span>' + btns + '</div>' +
       (p.limitTitle ? '<div class="sub ellipsis">Chat: ' + esc(p.limitTitle) + '</div>' : '') + '</div>';
   }
 
@@ -510,7 +575,8 @@
   function continuesHTML(s) {
     var rows = s.continues.slice().sort(function (a, b) { return a.at - b.at; }).map(function (c) {
       var st = CSTAT[c.status];
-      return '<div class="card" data-k="c:' + esc(c.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(clock(c.at, s.tz, true)) + '</div><div class="sub ellipsis">' + esc(name(s, c.profile)) + (c.title ? ' · ' + esc(c.title) : '') + (c.message && c.message !== 'continue' ? ' · \u201c' + esc(c.message) + '\u201d' : '') + '</div></div>' +
+      var tag = c.repeat ? (c.phase === 'check' ? ' · Check in 5h loop' : ' · Until finished') : '';
+      return '<div class="card" data-k="c:' + esc(c.id) + '"><div class="line"><div class="grow"><div class="timebig mono">' + esc(clock(c.at, s.tz, true)) + '</div><div class="sub ellipsis">' + esc(name(s, c.profile)) + (c.title ? ' · ' + esc(c.title) : '') + tag + (c.message && c.message !== 'continue' ? ' · \u201c' + esc(c.message) + '\u201d' : '') + '</div></div>' +
         '<span class="pill ' + st[0] + '">' + st[1] + '</span></div>' + (c.detail ? '<div class="hint">' + esc(c.detail) + '</div>' : '') +
         '<div class="actions end"><button class="btn small danger" data-a="cont-del" data-c="' + esc(c.id) + '">' + ic('trash') + (c.status === 'pending' || c.status === 'running' ? 'Cancel' : 'Clear') + '</button></div></div>';
     }).join('');
@@ -659,9 +725,10 @@
     if (!d) return;
     try {
       var s = await api(d, '/api/state');
-      if (!/^2\.(9|\d\d)\.|^([3-9]|\d\d)\./.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
+      if (!/^2\.(1[0-9]|[2-9]\d)\.|^([3-9]|\d\d)\./.test((s.info && s.info.version) || '')) throw new Error(OUTDATED);
       if (!cache[d.id]) enter = 'fade';
       cache[d.id] = s;
+      processNotifications(d, s);
       if (s.info.name && s.info.name !== d.name) { d.name = s.info.name; save(); }
       online[d.id] = true; delete offlineErr[d.id];
     } catch (e) { online[d.id] = false; offlineErr[d.id] = e.message; }
@@ -900,9 +967,14 @@
     var o = sheet('<h2>Laptop options</h2>' +
       '<label class="f">Laptop name</label><input type="text" id="o-name" maxlength="60" value="' + esc(current) + '">' +
       '<label class="f">Remote address (Tailscale, for mobile data)</label><input type="url" id="o-url" placeholder="http://100.x.y.z:7788" value="' + esc(remote) + '">' +
+      '<div class="line" style="margin-top:14px"><div class="grow"><div class="title">Notifications</div><div class="sub">Alert on success or error</div></div>' +
+      '<label class="switch"><input type="checkbox" id="o-notif"' + (notifEnabled() ? ' checked' : '') + ' aria-label="Notifications"><span></span></label></div>' +
       '<button class="btn tonal block" id="o-prof" style="margin-top:14px">' + ic('users') + 'Choose accounts</button>' +
       '<div class="actions"><button class="btn danger" id="o-del">Remove laptop</button><button class="btn primary" id="o-save">Save</button></div><div class="err" id="o-err"></div>');
     o.querySelector('#o-save').onclick = async function () {
+      var nf = o.querySelector('#o-notif').checked;
+      setNotifEnabled(nf);
+      if (nf) ensureNotifPermission();
       var u = o.querySelector('#o-url').value.trim().replace(/\/+$/, '');
       if (u && !/^https?:\/\/.+/.test(u)) { o.querySelector('#o-err').textContent = 'Enter an address starting with http://'; return; }
       if (u !== remote) {
@@ -968,6 +1040,11 @@
         cache[d.id] = await api(d, '/api/continues', 'POST', { profile: el.dataset.p });
         toast('Auto-continue scheduled'); render();
       }
+      else if (a === 'auto-cont-repeat') {
+        el.disabled = true;
+        cache[d.id] = await api(d, '/api/continues', 'POST', { profile: el.dataset.p, repeat: true });
+        toast('Keep continuing scheduled (checks every 5h)'); render();
+      }
       else if (a === 'cont-cancel') {
         el.disabled = true;
         cache[d.id] = await api(d, '/api/continues/' + el.dataset.c, 'DELETE');
@@ -1031,6 +1108,7 @@
   window.addEventListener('online', function () { checkUpdate(); });
 
   loadRequiredUpdate();
+  ensureNotifPermission();
   go({ name: 'home' });
   renderGate();
   hideSplash();

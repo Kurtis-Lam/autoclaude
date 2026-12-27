@@ -45,7 +45,8 @@ class Scheduler {
         continue;
       }
       c.status = 'running';
-      this.jobs.submit({ type: 'send', profile: c.profile, message: c.message || (c.url ? 'continue' : undefined), url: c.url || undefined, continueId: c.id, source: 'continue' });
+      const type = c.phase === 'check' && c.url ? 'continue-check' : 'send';
+      this.jobs.submit({ type, profile: c.profile, message: c.message || (c.url ? 'continue' : undefined), url: c.url || undefined, continueId: c.id, source: 'continue' });
     }
     d.continues = d.continues.filter((c) => !c.doneAt || now - c.doneAt < 24 * 3600e3);
     const keepFrom = T.addDays(day, -2);

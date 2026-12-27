@@ -16,7 +16,7 @@ if (!x.includes('usesCleartextTraffic')) x = x.replace('<application', '<applica
 if (!x.includes('com.google.mlkit.vision.DEPENDENCIES')) {
   x = x.replace('</application>', '    <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui"/>\n    </application>');
 }
-for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES']) {
+for (const p of ['android.permission.CAMERA', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES', 'android.permission.POST_NOTIFICATIONS']) {
   if (!x.includes(p)) x = x.replace('</manifest>', `    <uses-permission android:name="${p}" />\n</manifest>`);
 }
 fs.writeFileSync(manifest, x);
@@ -61,7 +61,7 @@ fs.writeFileSync(gradleFile, gradle);
 
 const javaDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'app', 'autoclaude', 'remote');
 fs.mkdirSync(javaDir, { recursive: true });
-for (const f of ['MainActivity.java', 'UpdaterPlugin.java']) fs.copyFileSync(path.join(root, 'native', f), path.join(javaDir, f));
+for (const f of ['MainActivity.java', 'UpdaterPlugin.java', 'NotifierPlugin.java']) fs.copyFileSync(path.join(root, 'native', f), path.join(javaDir, f));
 console.log(`Version ${version} (${code}), updates from ${repo || 'nowhere (no GitHub remote)'}`);
 
 const res = path.join(root, 'android', 'app', 'src', 'main', 'res');

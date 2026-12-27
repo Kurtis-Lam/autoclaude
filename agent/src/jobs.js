@@ -33,7 +33,7 @@ class Jobs {
     const effort = pick(EFFORTS, o.effort) || pick(EFFORTS, st.effort) || EFFORTS[0];
     const job = {
       id: crypto.randomBytes(12).toString('hex'),
-      type: o.type === 'check' || o.type === 'reload' ? o.type : 'send',
+      type: o.type === 'check' || o.type === 'reload' || o.type === 'continue-check' ? o.type : 'send',
       profile: o.profile,
       message: o.message || st.defaultMessage || 'hi',
       selectModel: !o.url,
@@ -87,7 +87,7 @@ class Jobs {
         if (job.finished) { ok(false); continue; }
         this.lastLaunch = Date.now();
         ok(true);
-        if (job.type === 'send') {
+        if (job.type === 'send' || job.type === 'continue-check') {
           await job.done;
           this.lastLaunch = Date.now();
         }
@@ -223,7 +223,7 @@ class Jobs {
     d.conn = d.conn || {};
     if (!job.cancelled) d.conn[job.profile] = { ok: ok || job.detail === 'limit-reached', at: now, detail: job.detail };
     if (ok) {
-      if (job.type === 'send') d.lastSent[job.profile] = now;
+      if (job.type === 'send' || (job.type === 'continue-check' && job.detail === 'continued')) d.lastSent[job.profile] = now;
       d.avail[job.profile] = { canSend: true, at: now };
     } else if (job.detail === 'limit-reached') {
       const r = parseReset(data && data.text, now, d.settings.tz);

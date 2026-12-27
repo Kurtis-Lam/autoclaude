@@ -294,6 +294,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await m3.c.tick(when + 100e3);
   assert.ok(m3.log.filter((x) => x.startsWith('error')).length >= 2 && m3.c.active === false);
 
+  // Repeat ("keep continuing until done") flow: send -> check in 5h -> unfinished continues -> finished stops
+  const rurl = 'https://claude.ai/chat/2222aaaa-bbbb';
+  r = await (await ext('/ext/limit', { url: rurl, text: "You've hit your limit. Resets in 2 hr", title: 'Long task', profile: 'Default' })).json();
+  assert.strictEqual(r.recorded, true);
+  r = await call('/api/continues', 'POST', { profile: 'Default', repeat: true, message: 'unfinished' });
+  const rc = r.body.continues.find((c) => c.url === rurl);
+  assert.ok(rc && rc.repeat === true && rc.phase === 'send' && rc.status === 'pending');
+  app.scheduler.tick(rc.at + 1000);
+  await sleep(300);
+  let rcState = (await call('/api/state')).body.continues.find((c) => c.id === rc.id);
+  assert.strictEqual(rcState.status, 'pending');
+  assert.strictEqual(rcState.phase, 'check');
+  assert.strictEqual(rcState.rounds, 1);
+  assert.ok(rcState.at > Date.now() + 4.9 * 3600e3 && rcState.at < Date.now() + 5.1 * 3600e3);
+  // 5h check finds session unfinished -> continues again and schedules next 5h check
+  app.scheduler.tick(rcState.at + 1000);
+  await sleep(300);
+  rcState = (await call('/api/state')).body.continues.find((c) => c.id === rc.id);
+  assert.strictEqual(rcState.status, 'pending');
+  assert.strictEqual(rcState.phase, 'check');
+  assert.strictEqual(rcState.rounds, 2);
+  // 5h check finds session finished -> stops and does not reschedule
+  rc.message = 'done now';
+  app.data.continues.find((c) => c.id === rc.id).message = 'done now';
+  app.scheduler.tick(rcState.at + 1000);
+  await sleep(300);
+  rcState = (await call('/api/state')).body.continues.find((c) => c.id === rc.id);
+  assert.strictEqual(rcState.status, 'sent');
+  assert.strictEqual(rcState.phase, 'done');
+  assert.strictEqual(rcState.detail, 'Session finished');
+
   app.close();
   console.log('selftest OK');
   process.exit(0);

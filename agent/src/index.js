@@ -12,8 +12,10 @@ const { pairingCode, lanUrls } = require('./pairing');
 const power = require('./power');
 const { parseReset } = require('./limit');
 
-const VERSION = '2.9.2';
+const VERSION = '2.10.0';
 const FALLBACK_RESET = 5 * 3600e3;
+const CHECK_INTERVAL = 5 * 3600e3;
+const STILL_RUNNING_INTERVAL = 3600e3;
 const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[A-Za-z0-9-]{8,64}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const EXT_DIR = nodePath.join(__dirname, '..', '..', 'extension');
@@ -34,13 +36,14 @@ function extensionStamp(dir = EXT_DIR) {
 
 function start(opts = {}) {
   const d = store.load();
-  if (opts.port) d.settings.port = opts.port;
+  if (opts.port !== undefined) d.settings.port = opts.port;
   d.settings.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   for (const c of d.continues) if (c.status === 'running') Object.assign(c, { status: 'failed', detail: 'AutoClaude restarted during the send', doneAt: Date.now() });
   const sim = process.env.AUTOCLAUDE_SIM === '1'
     ? (job, jobs) => setTimeout(() => {
       jobs.claim(job.id);
       if (/limit/.test(job.message)) jobs.report(job.id, { status: 'failed', detail: 'limit-reached', data: { text: "You've hit your limit. Your limit will reset at 3:00 PM." } });
+      else if (job.type === 'continue-check') jobs.report(job.id, { status: 'done', detail: /unfinished/.test(job.message) ? 'continued' : 'session-finished' });
       else jobs.report(job.id, { status: 'done', detail: 'simulated' });
     }, 30)
     : null;
@@ -48,6 +51,55 @@ function start(opts = {}) {
   const onFinish = (job, ok, now) => {
     const c = job.continueId && d.continues.find((x) => x.id === job.continueId);
     if (!c) return;
+    if (!c.repeat) {
+      Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
+      return;
+    }
+    if (job.cancelled) {
+      Object.assign(c, { status: 'failed', detail: job.detail || 'Stopped from the app', doneAt: now });
+      return;
+    }
+    if (!ok && job.detail === 'limit-reached') {
+      const av = d.avail[job.profile];
+      const nextAt = ((av && av.resetAt) || now + FALLBACK_RESET) + 60e3;
+      Object.assign(c, {
+        status: 'pending',
+        phase: 'send',
+        at: Math.max(nextAt, now + 60e3),
+        detail: 'Limit reached again; scheduled after reset',
+        doneAt: undefined
+      });
+      waker.force();
+      return;
+    }
+    if (ok && job.detail === 'session-finished') {
+      Object.assign(c, { status: 'sent', phase: 'done', detail: 'Session finished', doneAt: now });
+      return;
+    }
+    if (ok && job.detail === 'still-running') {
+      Object.assign(c, {
+        status: 'pending',
+        phase: 'check',
+        at: now + STILL_RUNNING_INTERVAL,
+        detail: 'Session still running; checking again in 1h',
+        doneAt: undefined
+      });
+      waker.force();
+      return;
+    }
+    if (ok && c.url) {
+      const rounds = (c.rounds || 0) + 1;
+      Object.assign(c, {
+        status: 'pending',
+        phase: 'check',
+        at: now + CHECK_INTERVAL,
+        rounds,
+        detail: `Continued (${rounds}); checking again in 5h`,
+        doneAt: undefined
+      });
+      waker.force();
+      return;
+    }
     Object.assign(c, { status: ok ? 'sent' : 'failed', detail: ok ? '' : job.detail, doneAt: now });
   };
   const visibleProfiles = () => {
@@ -164,13 +216,14 @@ function start(opts = {}) {
     store.save();
   }
 
-  function addContinue({ profile, url, title, at, message, auto }) {
+  function addContinue({ profile, url, title, at, message, auto, repeat }) {
     const key = url || '';
     const existing = d.continues.find((c) => c.profile === profile && (c.url || '') === key && (c.status === 'pending' || c.status === 'running'));
     if (existing && existing.status === 'running') return { error: 'A continue is being sent right now' };
     const c = {
       id: store.rid(), profile, url: url || null, title: String(title || '').slice(0, 120), at: Number(at),
-      status: 'pending', detail: '', message: message || undefined, auto: !!auto
+      status: 'pending', detail: repeat ? 'Will check again 5h after continuing' : '', message: message || undefined,
+      auto: !!auto, repeat: !!repeat, phase: 'send', rounds: 0
     };
     d.continues = d.continues.filter((x) => x !== existing).concat(c);
     store.save();
@@ -201,7 +254,7 @@ function start(opts = {}) {
     }
     if (!guess) return send(res, 400, { error: 'Could not tell which Chrome profile this is. Run Check usage once for this profile from the app.' });
     if (!(b.at > now - 60e3 && b.at < now + 8 * 24 * 3600e3)) return send(res, 400, { error: 'Pick a time within the next 8 days' });
-    const made = addContinue({ profile: guess, url: b.url, title: b.title, at: b.at });
+    const made = addContinue({ profile: guess, url: b.url, title: b.title, at: b.at, repeat: !!b.repeat });
     if (made.error) return send(res, 400, { error: made.error });
     return send(res, 200, { id: made.c.id, profile: guess });
   }
@@ -331,7 +384,7 @@ function start(opts = {}) {
       const url = limited && CHAT_RE.test(av.chatUrl || '') ? av.chatUrl : null;
       let message = b.message === undefined ? (url ? d.settings.continueMessage || 'continue' : d.settings.defaultMessage || 'hi') : cleanMessage(b.message);
       if (!message) return send(res, 400, { error: 'Invalid message' });
-      const made = addContinue({ profile: b.profile, url, title: url ? av.chatTitle : 'New chat', at, message, auto: true });
+      const made = addContinue({ profile: b.profile, url, title: url ? av.chatTitle : 'New chat', at, message, auto: true, repeat: !!b.repeat });
       if (made.error) return send(res, 400, { error: made.error });
       return send(res, 200, buildState());
     }

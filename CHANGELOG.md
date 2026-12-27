@@ -1,3 +1,8 @@
+## 2.10.0
+- New "Keep continuing until done" option when a limit is reached (in both the Chrome popup and the Android app): sends "continue" after the reset, then reopens the chat every 5 hours to check if the session finished and continues again only if it has not.
+- Android app notifications for successes and errors (sent messages, account checks, finished/continued sessions, limit hits, and wake-up/schedule errors), with a toggle in Laptop options.
+- Update the laptop: run the installer again on the Mac, then reload the extensions.
+
 ## 2.9.6
 - The Mac installer now automatically adds `~/.local/bin` to your shell `PATH` (`~/.zshrc`, or `~/.bash_profile` for bash) when `/usr/local/bin` is not writable, so the `autoclaude` command works in new terminals.
 
